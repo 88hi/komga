@@ -309,7 +309,6 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
         CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        var parsedBookInfos = new List<ComicInfoMetadata>();
         var maxFileMtime = DateTime.MinValue;
 
         // Ensure parent series row exists in SQLite BEFORE upserting any books (books.series_id FK -> series.id)
@@ -348,18 +347,18 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
             activeBookIds.Add(bookId);
 
             existingBooks.TryGetValue(bookId, out var prevBook);
-            var needsAnalyze = forceAnalyze
-                || prevBook is null
-                || prevBook.SizeBytes != fi.Length
-                || Math.Abs((prevBook.FileLastModified - fileMtime).TotalSeconds) > 2
-                || prevBook.Media.Status != "READY";
+            var isFirstBook = i == 0;
+            var fileUnchanged = !forceAnalyze
+                && prevBook is not null
+                && prevBook.SizeBytes == fi.Length
+                && Math.Abs((prevBook.FileLastModified - fileMtime).TotalSeconds) <= 2
+                && prevBook.Media.Status == "READY";
 
-            if (!needsAnalyze && prevBook is not null)
+            if (fileUnchanged && prevBook is not null)
             {
-                // Ensure number order stays consistent if files were added/removed
                 if (prevBook.Number != i + 1)
                 {
-                    var renumbered = new KomgaBookRow
+                    _db.UpsertBook(new KomgaBookRow
                     {
                         Id = prevBook.Id,
                         SeriesId = seriesId,
@@ -377,64 +376,55 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
                         Media = prevBook.Media,
                         Pages = prevBook.Pages,
                         Metadata = prevBook.Metadata,
-                    };
-                    _db.UpsertBook(renumbered);
+                    });
                 }
 
-                // Ensure generated thumbnail exists
-                if (_db.GetThumbnails("BOOK", bookId).Count == 0 && prevBook.Pages.Count > 0)
+                // Only ensure poster thumbnail on the first book of the series
+                if (isFirstBook && _db.GetThumbnails("BOOK", bookId).Count == 0)
                 {
-                    EnsureBookThumbnail(bookId, fi.FullName, prevBook.Pages[0].FileName, thumbHeight);
+                    EnsureFirstBookThumbnail(bookId, fi.FullName, thumbHeight);
                 }
                 continue;
             }
 
+            // Ultra-fast simplified scan:
+            // - Use filename (without extension) as book name/title
+            // - Do NOT open/decompress every archive during scan; pages are indexed lazily on first read
+            // - Only extract cover poster from the 1st book of each series; other books share that poster
             var baseName = Path.GetFileNameWithoutExtension(fi.Name);
-            ArchiveAnalysisResult? analysis = null;
-            string? analysisError = null;
-            try
-            {
-                analysis = ArchiveReader.Analyze(fi.FullName, analyzeDimensions: true);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to analyze comic file {File}", fi.FullName);
-                analysisError = ex.Message;
-            }
+            var preservedPages = !forceAnalyze && prevBook is not null && prevBook.SizeBytes == fi.Length
+                ? prevBook.Pages
+                : new List<PageDto>();
 
-            var pages = analysis?.Pages ?? new List<PageDto>();
             var media = new MediaDto
             {
-                Status = analysisError is not null ? "ERROR" : pages.Count > 0 ? "READY" : "ERROR",
-                MediaType = analysis?.MediaType ?? ArchiveReader.GetArchiveMediaType(fi.FullName),
-                PagesCount = pages.Count,
-                Comment = analysisError ?? (pages.Count == 0 ? "No image pages found" : string.Empty),
+                Status = "READY",
+                MediaType = ArchiveReader.GetArchiveMediaType(fi.FullName),
+                PagesCount = preservedPages.Count,
+                Comment = string.Empty,
                 MediaProfile = "DIVINA",
             };
-
-            var ci = analysis?.ComicInfo;
-            if (ci is not null) parsedBookInfos.Add(ci);
 
             var prevMeta = prevBook?.Metadata;
             var bookMeta = new BookMetadataDto
             {
-                Title = prevMeta?.TitleLock == true ? prevMeta.Title : (ci?.Title ?? baseName),
+                Title = prevMeta?.TitleLock == true ? prevMeta.Title : baseName,
                 TitleLock = prevMeta?.TitleLock ?? false,
-                Summary = prevMeta?.SummaryLock == true ? prevMeta.Summary : (ci?.Summary ?? string.Empty),
+                Summary = prevMeta?.Summary ?? string.Empty,
                 SummaryLock = prevMeta?.SummaryLock ?? false,
-                Number = prevMeta?.NumberLock == true ? prevMeta.Number : (ci?.Number ?? (i + 1).ToString()),
+                Number = prevMeta?.NumberLock == true ? prevMeta.Number : (i + 1).ToString(),
                 NumberLock = prevMeta?.NumberLock ?? false,
-                NumberSort = prevMeta?.NumberSortLock == true ? prevMeta.NumberSort : (ci?.NumberSort ?? (i + 1)),
+                NumberSort = prevMeta?.NumberSortLock == true ? prevMeta.NumberSort : (i + 1),
                 NumberSortLock = prevMeta?.NumberSortLock ?? false,
-                ReleaseDate = prevMeta?.ReleaseDateLock == true ? prevMeta.ReleaseDate : ci?.ReleaseDate,
+                ReleaseDate = prevMeta?.ReleaseDate,
                 ReleaseDateLock = prevMeta?.ReleaseDateLock ?? false,
-                Authors = prevMeta?.AuthorsLock == true ? prevMeta.Authors : (ci?.Authors ?? new List<AuthorDto>()),
+                Authors = prevMeta?.Authors ?? new List<AuthorDto>(),
                 AuthorsLock = prevMeta?.AuthorsLock ?? false,
-                Tags = prevMeta?.TagsLock == true ? prevMeta.Tags : (ci?.Tags ?? new List<string>()),
+                Tags = prevMeta?.Tags ?? new List<string>(),
                 TagsLock = prevMeta?.TagsLock ?? false,
                 Isbn = prevMeta?.Isbn ?? string.Empty,
                 IsbnLock = prevMeta?.IsbnLock ?? false,
-                Links = prevMeta?.LinksLock == true ? prevMeta.Links : (ci?.Links ?? new List<WebLinkDto>()),
+                Links = prevMeta?.Links ?? new List<WebLinkDto>(),
                 LinksLock = prevMeta?.LinksLock ?? false,
                 NotableEntities = prevMeta?.NotableEntities ?? new List<NotableEntityDto>(),
                 NotableEntitiesLock = prevMeta?.NotableEntitiesLock ?? false,
@@ -458,60 +448,46 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
                 LastModified = now,
                 FileLastModified = fileMtime,
                 Media = media,
-                Pages = pages,
+                Pages = preservedPages,
                 Metadata = bookMeta,
             };
 
             _db.UpsertBook(bookRow);
 
-            if (pages.Count > 0)
+            if (isFirstBook)
             {
-                EnsureBookThumbnail(bookId, fi.FullName, pages[0].FileName, thumbHeight);
+                EnsureFirstBookThumbnail(bookId, fi.FullName, thumbHeight);
             }
-
-            _sse.Publish(prevBook is null ? "BookAdded" : "BookChanged", new
-            {
-                bookId,
-                seriesId,
-                libraryId,
-            });
         }
 
         if (maxFileMtime == DateTime.MinValue) maxFileMtime = now;
 
-        var firstCi = parsedBookInfos.FirstOrDefault();
         var prevSeriesMeta = prevSeries?.Metadata;
-        var title = prevSeriesMeta?.TitleLock == true
-            ? prevSeriesMeta.Title
-            : (firstCi?.Series ?? seriesName);
+        var title = prevSeriesMeta?.TitleLock == true ? prevSeriesMeta.Title : seriesName;
 
         var seriesMeta = new SeriesMetadataDto
         {
-            Status = prevSeriesMeta?.StatusLock == true ? prevSeriesMeta.Status : "ONGOING",
+            Status = prevSeriesMeta?.StatusLock == true ? prevSeriesMeta.Status : (prevSeriesMeta?.Status ?? "ONGOING"),
             StatusLock = prevSeriesMeta?.StatusLock ?? false,
             Title = title,
             TitleLock = prevSeriesMeta?.TitleLock ?? false,
             TitleSort = prevSeriesMeta?.TitleSortLock == true ? prevSeriesMeta.TitleSort : title,
             TitleSortLock = prevSeriesMeta?.TitleSortLock ?? false,
-            Summary = prevSeriesMeta?.SummaryLock == true ? prevSeriesMeta.Summary : (oneshot ? (firstCi?.Summary ?? string.Empty) : (prevSeriesMeta?.Summary ?? string.Empty)),
+            Summary = prevSeriesMeta?.Summary ?? string.Empty,
             SummaryLock = prevSeriesMeta?.SummaryLock ?? false,
-            ReadingDirection = prevSeriesMeta?.ReadingDirectionLock == true ? prevSeriesMeta.ReadingDirection : (prevSeriesMeta?.ReadingDirection ?? string.Empty),
+            ReadingDirection = prevSeriesMeta?.ReadingDirection ?? string.Empty,
             ReadingDirectionLock = prevSeriesMeta?.ReadingDirectionLock ?? false,
-            Publisher = prevSeriesMeta?.PublisherLock == true ? prevSeriesMeta.Publisher : (firstCi?.Publisher ?? prevSeriesMeta?.Publisher ?? string.Empty),
+            Publisher = prevSeriesMeta?.Publisher ?? string.Empty,
             PublisherLock = prevSeriesMeta?.PublisherLock ?? false,
-            AgeRating = prevSeriesMeta?.AgeRatingLock == true ? prevSeriesMeta.AgeRating : (firstCi?.AgeRating ?? prevSeriesMeta?.AgeRating),
+            AgeRating = prevSeriesMeta?.AgeRating,
             AgeRatingLock = prevSeriesMeta?.AgeRatingLock ?? false,
-            Language = prevSeriesMeta?.LanguageLock == true ? prevSeriesMeta.Language : (firstCi?.LanguageIso ?? prevSeriesMeta?.Language ?? string.Empty),
+            Language = prevSeriesMeta?.Language ?? string.Empty,
             LanguageLock = prevSeriesMeta?.LanguageLock ?? false,
-            Genres = prevSeriesMeta?.GenresLock == true
-                ? prevSeriesMeta.Genres
-                : parsedBookInfos.SelectMany(x => x.Genres).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            Genres = prevSeriesMeta?.Genres ?? new List<string>(),
             GenresLock = prevSeriesMeta?.GenresLock ?? false,
-            Tags = prevSeriesMeta?.TagsLock == true
-                ? prevSeriesMeta.Tags
-                : parsedBookInfos.SelectMany(x => x.Tags).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            Tags = prevSeriesMeta?.Tags ?? new List<string>(),
             TagsLock = prevSeriesMeta?.TagsLock ?? false,
-            TotalBookCount = prevSeriesMeta?.TotalBookCountLock == true ? prevSeriesMeta.TotalBookCount : (firstCi?.Count ?? prevSeriesMeta?.TotalBookCount),
+            TotalBookCount = prevSeriesMeta?.TotalBookCount,
             TotalBookCountLock = prevSeriesMeta?.TotalBookCountLock ?? false,
             SharingLabels = prevSeriesMeta?.SharingLabels ?? new List<string>(),
             SharingLabelsLock = prevSeriesMeta?.SharingLabelsLock ?? false,
@@ -523,7 +499,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
             LastModified = now,
         };
 
-        var result = new KomgaSeriesRow
+        return new KomgaSeriesRow
         {
             Id = seriesId,
             LibraryId = libraryId,
@@ -536,21 +512,13 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
             FileLastModified = maxFileMtime,
             Metadata = seriesMeta,
         };
-
-        _sse.Publish(prevSeries is null ? "SeriesAdded" : "SeriesChanged", new
-        {
-            seriesId,
-            libraryId,
-        });
-
-        return result;
     }
 
-    private void EnsureBookThumbnail(string bookId, string filePath, string firstPageEntry, int maxHeight)
+    private void EnsureFirstBookThumbnail(string bookId, string filePath, int maxHeight)
     {
         try
         {
-            var pageBytes = ArchiveReader.ReadPageBytes(filePath, firstPageEntry);
+            var pageBytes = ArchiveReader.ReadFirstImageBytes(filePath);
             if (pageBytes is null || pageBytes.Length == 0) return;
 
             var thumb = ArchiveReader.GenerateThumbnail(pageBytes, maxHeight);
@@ -573,7 +541,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Failed to generate thumbnail for book {BookId}", bookId);
+            _logger.LogDebug(ex, "Failed to generate first-book poster thumbnail for book {BookId}", bookId);
         }
     }
 

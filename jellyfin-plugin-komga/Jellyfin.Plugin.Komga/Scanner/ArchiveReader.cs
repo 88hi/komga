@@ -92,6 +92,40 @@ public static class ArchiveReader
         }
     }
 
+    public static byte[]? ReadFirstImageBytes(string filePath)
+    {
+        if (!File.Exists(filePath)) return null;
+
+        var ext = Path.GetExtension(filePath).ToLowerInvariant();
+        if (ext is ".cbz" or ".zip")
+        {
+            using var fs = File.OpenRead(filePath);
+            using var zip = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false);
+            var firstEntry = zip.Entries
+                .Where(e => e.Length > 0 && IsImageEntry(e.FullName))
+                .OrderBy(e => e.FullName, NaturalSortComparer.Instance)
+                .FirstOrDefault();
+            if (firstEntry is null) return null;
+
+            using var s = firstEntry.Open();
+            using var ms = new MemoryStream();
+            s.CopyTo(ms);
+            return ms.ToArray();
+        }
+
+        using var archive = ArchiveFactory.OpenArchive(filePath);
+        var entry = archive.Entries
+            .Where(e => !e.IsDirectory && e.Size > 0 && IsImageEntry(e.Key))
+            .OrderBy(e => e.Key, NaturalSortComparer.Instance)
+            .FirstOrDefault();
+        if (entry is null) return null;
+
+        using var es = entry.OpenEntryStream();
+        using var ems = new MemoryStream();
+        es.CopyTo(ems);
+        return ems.ToArray();
+    }
+
     public static ArchiveAnalysisResult Analyze(string filePath, bool analyzeDimensions = true)
     {
         var ext = Path.GetExtension(filePath).ToLowerInvariant();

@@ -328,11 +328,23 @@ public class PluginCoreTests : IDisposable
         Assert.Equal(3, counts.Books);
 
         var books = db.GetAllBookRows(new[] { libId });
-        Assert.All(books, b =>
-        {
-            Assert.Equal("READY", b.Media.Status);
-            Assert.Single(db.GetThumbnails("BOOK", b.Id));
-        });
+        Assert.All(books, b => Assert.Equal("READY", b.Media.Status));
+
+        // Filename (without extension) is used directly as book title
+        var ch01 = Assert.Single(books, b => b.Name == "Ch01");
+        var ch02 = Assert.Single(books, b => b.Name == "Ch02");
+        var oneshot = Assert.Single(books, b => b.Name == "StandaloneOneshot");
+        Assert.Equal("Ch01", ch01.Metadata.Title);
+        Assert.Equal("Ch02", ch02.Metadata.Title);
+        Assert.Equal("StandaloneOneshot", oneshot.Metadata.Title);
+
+        // Only the 1st book of each series gets a generated poster during scan; 2nd book shares it
+        Assert.Single(db.GetThumbnails("BOOK", ch01.Id));
+        Assert.Single(db.GetThumbnails("BOOK", oneshot.Id));
+        Assert.Empty(db.GetThumbnails("BOOK", ch02.Id));
+
+        // Archive pages are not unpacked during scan (indexed lazily on first read)
+        Assert.Empty(ch02.Pages);
     }
 
     [Fact]

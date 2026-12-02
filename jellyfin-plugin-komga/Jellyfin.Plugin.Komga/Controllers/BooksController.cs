@@ -154,6 +154,51 @@ public class BooksController : KomgaControllerBase
         return Ok(rls);
     }
 
+    private KomgaBookRow EnsurePagesAnalyzed(KomgaBookRow br)
+    {
+        if (br.Pages.Count > 0 || !System.IO.File.Exists(br.Url))
+        {
+            return br;
+        }
+
+        try
+        {
+            var analysis = ArchiveReader.Analyze(br.Url, analyzeDimensions: false);
+            var updated = new KomgaBookRow
+            {
+                Id = br.Id,
+                SeriesId = br.SeriesId,
+                LibraryId = br.LibraryId,
+                Name = br.Name,
+                Url = br.Url,
+                Number = br.Number,
+                Oneshot = br.Oneshot,
+                Deleted = br.Deleted,
+                SizeBytes = br.SizeBytes,
+                FileHash = br.FileHash,
+                Created = br.Created,
+                LastModified = DateTime.UtcNow,
+                FileLastModified = br.FileLastModified,
+                Media = new MediaDto
+                {
+                    Status = analysis.Pages.Count > 0 ? "READY" : "ERROR",
+                    MediaType = analysis.MediaType,
+                    PagesCount = analysis.Pages.Count,
+                    Comment = analysis.Pages.Count == 0 ? "No image pages found" : string.Empty,
+                    MediaProfile = "DIVINA",
+                },
+                Pages = analysis.Pages,
+                Metadata = br.Metadata,
+            };
+            _db.UpsertBook(updated);
+            return updated;
+        }
+        catch
+        {
+            return br;
+        }
+    }
+
     [HttpGet("komga/api/v1/books/{bookId}/pages")]
     public async Task<IActionResult> GetBookPages(string bookId)
     {
@@ -163,6 +208,7 @@ public class BooksController : KomgaControllerBase
         var br = _db.GetBookRow(bookId);
         if (br is null || !_query.IsLibraryAllowed(auth!, br.LibraryId)) return NotFound();
 
+        br = EnsurePagesAnalyzed(br);
         return Ok(br.Pages);
     }
 
@@ -176,6 +222,7 @@ public class BooksController : KomgaControllerBase
         if (br is null || !_query.IsLibraryAllowed(auth!, br.LibraryId)) return NotFound();
         if (!System.IO.File.Exists(br.Url)) return NotFound();
 
+        br = EnsurePagesAnalyzed(br);
         var page = br.Pages.FirstOrDefault(p => p.Number == pageNumber);
         if (page is null) return NotFound();
 
@@ -196,6 +243,7 @@ public class BooksController : KomgaControllerBase
         if (br is null || !_query.IsLibraryAllowed(auth!, br.LibraryId)) return NotFound();
         if (!System.IO.File.Exists(br.Url)) return NotFound();
 
+        br = EnsurePagesAnalyzed(br);
         var page = br.Pages.FirstOrDefault(p => p.Number == pageNumber);
         if (page is null) return NotFound();
 
@@ -340,6 +388,7 @@ public class BooksController : KomgaControllerBase
         var br = _db.GetBookRow(bookId);
         if (br is null || !_query.IsLibraryAllowed(auth!, br.LibraryId)) return NotFound();
 
+        // 1. Book's own thumbnail (1st book generated poster or user-uploaded cover)
         var thumb = _db.GetSelectedThumbnail("BOOK", bookId);
         if (thumb is not null && System.IO.File.Exists(thumb.FilePath))
         {
@@ -347,16 +396,37 @@ public class BooksController : KomgaControllerBase
             return PhysicalFile(thumb.FilePath, thumb.MediaType);
         }
 
-        // Lazy fallback if thumbnail hasn't been generated yet
-        if (br.Pages.Count > 0 && System.IO.File.Exists(br.Url))
+        // 2. Series-level custom poster if set
+        var seriesThumb = _db.GetSelectedThumbnail("SERIES", br.SeriesId);
+        if (seriesThumb is not null && System.IO.File.Exists(seriesThumb.FilePath))
         {
-            var pageBytes = ArchiveReader.ReadPageBytes(br.Url, br.Pages[0].FileName);
+            Response.Headers.CacheControl = "private, max-age=86400";
+            return PhysicalFile(seriesThumb.FilePath, seriesThumb.MediaType);
+        }
+
+        // 3. Reference the 1st book's poster in the same series (only ever extract cover from the 1st book)
+        var firstBook = _db.GetBooksBySeries(br.SeriesId)
+            .OrderBy(b => b.Metadata.NumberSort)
+            .ThenBy(b => b.Number)
+            .FirstOrDefault() ?? br;
+
+        var firstThumb = _db.GetSelectedThumbnail("BOOK", firstBook.Id);
+        if (firstThumb is not null && System.IO.File.Exists(firstThumb.FilePath))
+        {
+            Response.Headers.CacheControl = "private, max-age=86400";
+            return PhysicalFile(firstThumb.FilePath, firstThumb.MediaType);
+        }
+
+        if (System.IO.File.Exists(firstBook.Url))
+        {
+            var pageBytes = ArchiveReader.ReadFirstImageBytes(firstBook.Url);
             if (pageBytes is not null)
             {
                 var gen = ArchiveReader.GenerateThumbnail(pageBytes, Plugin.Instance?.Configuration.ThumbnailMaxHeight ?? 600);
                 if (gen is not null)
                 {
-                    var saved = _db.SaveThumbnail("BOOK", bookId, "GENERATED", true, "image/jpeg", gen.Value.Width, gen.Value.Height, gen.Value.JpegBytes, $"gen_{bookId}");
+                    var saved = _db.SaveThumbnail("BOOK", firstBook.Id, "GENERATED", true, "image/jpeg", gen.Value.Width, gen.Value.Height, gen.Value.JpegBytes, $"gen_{firstBook.Id}");
+                    Response.Headers.CacheControl = "private, max-age=86400";
                     return PhysicalFile(saved.FilePath, saved.MediaType);
                 }
             }

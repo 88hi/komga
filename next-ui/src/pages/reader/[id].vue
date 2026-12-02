@@ -573,9 +573,7 @@ const saveProgressDebounced = useDebounceFn((id: string, page: number, total: nu
   void komgaMarkBookReadProgress({
     path: { bookId: id },
     body: { page, completed: page >= total },
-  })
-    .then(() => clearBook(id))
-    .catch(() => {})
+  }).catch(() => {})
 }, 350)
 
 function goToPage(pageNum: number) {
@@ -778,7 +776,10 @@ watch(
   },
 )
 
+let loadSeq = 0
+
 async function loadBook(id: string) {
+  const seq = ++loadSeq
   isLoading.value = true
   loadError.value = false
   prevBook.value = null
@@ -790,52 +791,68 @@ async function loadBook(id: string) {
       komgaGetBookPages({ path: { bookId: id } }),
     ])
 
+    if (seq !== loadSeq) return
+
     book.value = b ?? null
     pages.value = p ?? []
 
-    if (b) {
-      // Resume from last unread page (or page 1 if completed)
-      const savedPage = b.readProgress && !b.readProgress.completed ? b.readProgress.page : 1
-      currentPage.value = Math.max(1, Math.min(pages.value.length || 1, savedPage))
+    if (!b || pages.value.length === 0) {
+      loadError.value = true
+      return
+    }
 
-      // Fetch series reading direction hint if series exists
-      void komgaGetSeriesById({ path: { seriesId: b.seriesId } })
-        .then((s) => {
-          if (s?.metadata.readingDirection === 'RIGHT_TO_LEFT') {
-            settings.value.direction = 'rtl'
-          } else if (s?.metadata.readingDirection === 'WEBTOON') {
-            settings.value.mode = 'webtoon'
-          }
+    // Resume from last unread page (or page 1 if completed)
+    const savedPage = b.readProgress && !b.readProgress.completed ? b.readProgress.page : 1
+    currentPage.value = Math.max(1, Math.min(pages.value.length, savedPage))
+
+    // Fetch series reading direction hint if series exists
+    void komgaGetSeriesById({ path: { seriesId: b.seriesId } })
+      .then((s) => {
+        if (seq !== loadSeq) return
+        if (s?.metadata.readingDirection === 'RIGHT_TO_LEFT') {
+          settings.value.direction = 'rtl'
+        } else if (s?.metadata.readingDirection === 'WEBTOON') {
+          settings.value.mode = 'webtoon'
+        }
+      })
+      .catch(() => {})
+
+    // Fetch previous / next book in ReadList or Series
+    if (readListId.value) {
+      void komgaGetBookSiblingPreviousInReadList({
+        path: { id: readListId.value, bookId: id },
+      })
+        .then((res) => {
+          if (seq === loadSeq) prevBook.value = res ?? null
         })
         .catch(() => {})
-
-      // Fetch previous / next book in ReadList or Series
-      if (readListId.value) {
-        void komgaGetBookSiblingPreviousInReadList({
-          path: { id: readListId.value, bookId: id },
+      void komgaGetBookSiblingNextInReadList({
+        path: { id: readListId.value, bookId: id },
+      })
+        .then((res) => {
+          if (seq === loadSeq) nextBook.value = res ?? null
         })
-          .then((res) => (prevBook.value = res ?? null))
-          .catch(() => {})
-        void komgaGetBookSiblingNextInReadList({
-          path: { id: readListId.value, bookId: id },
+        .catch(() => {})
+    } else {
+      void komgaGetBookSiblingPrevious({ path: { bookId: id } })
+        .then((res) => {
+          if (seq === loadSeq) prevBook.value = res ?? null
         })
-          .then((res) => (nextBook.value = res ?? null))
-          .catch(() => {})
-      } else {
-        void komgaGetBookSiblingPrevious({ path: { bookId: id } })
-          .then((res) => (prevBook.value = res ?? null))
-          .catch(() => {})
-        void komgaGetBookSiblingNext({ path: { bookId: id } })
-          .then((res) => (nextBook.value = res ?? null))
-          .catch(() => {})
-      }
+        .catch(() => {})
+      void komgaGetBookSiblingNext({ path: { bookId: id } })
+        .then((res) => {
+          if (seq === loadSeq) nextBook.value = res ?? null
+        })
+        .catch(() => {})
     }
   } catch {
-    loadError.value = true
+    if (seq === loadSeq) loadError.value = true
   } finally {
-    isLoading.value = false
-    await nextTick()
-    readerRootRef.value?.focus()
+    if (seq === loadSeq) {
+      isLoading.value = false
+      await nextTick()
+      readerRootRef.value?.focus()
+    }
   }
 }
 
@@ -854,6 +871,7 @@ onMounted(() => {
 onUnmounted(() => {
   observer?.disconnect()
   document.removeEventListener('fullscreenchange', onFullscreenChange)
+  if (bookId.value) clearBook(bookId.value)
 })
 </script>
 

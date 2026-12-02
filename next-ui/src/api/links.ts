@@ -8,7 +8,7 @@ export function bookReaderUrl(
   readListId?: string,
 ): string | undefined {
   if (bookId) {
-    let url = `${ApiBaseUrl.noSlash}/book/${bookId}/read?incognito=${incognito}`
+    let url = `${ApiBaseUrl.noSlash}/reader/${bookId}?incognito=${incognito}`
     if (readListId) url += `&context=READLIST&contextId=${readListId}`
     return url
   }
@@ -21,7 +21,7 @@ export function bookReaderRoute(
   readListId?: string,
 ): RouteLocationRaw {
   return {
-    path: `/book/${bookId}/read`,
+    path: `/reader/${bookId}`,
     query: {
       ...(incognito ? { incognito: 'true' } : {}),
       ...(readListId ? { context: 'READLIST', contextId: readListId } : {}),
