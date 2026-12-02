@@ -3,6 +3,7 @@ using Jellyfin.Plugin.Komga.Data;
 using Jellyfin.Plugin.Komga.Scanner;
 using Jellyfin.Plugin.Komga.Services;
 using Jellyfin.Plugin.Komga.Web;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Plugins;
@@ -15,10 +16,10 @@ public class ServiceRegistrator : IPluginServiceRegistrator
 {
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
-        serviceCollection.AddSingleton<KomgaDb>(_ =>
+        serviceCollection.AddSingleton<KomgaDb>(sp =>
         {
-            var dataPath = Plugin.Instance?.PluginDataPath
-                ?? Path.Combine(AppContext.BaseDirectory, "komga-data");
+            var appPaths = sp.GetRequiredService<IApplicationPaths>();
+            var dataPath = Path.Combine(appPaths.PluginConfigurationsPath, "Komga");
             return new KomgaDb(dataPath);
         });
 

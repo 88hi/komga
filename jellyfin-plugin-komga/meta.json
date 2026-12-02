@@ -1,4 +1,7 @@
 {
+  "assemblies": [
+    "Jellyfin.Plugin.Komga.dll"
+  ],
   "autoUpdate": false,
   "category": "General",
   "changelog": "v1.0.0.0: 初始版本，内置 Komga Next-UI 与原生 Vue 3 漫画阅读器，支持 CBZ/CBR 扫描、Collections、ReadLists 及 Jellyfin 账号/权限/Books 媒体库复用。",

@@ -8,7 +8,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Jellyfin.Plugin.Komga</RootNamespace>
     <EnableDynamicLoading>true</EnableDynamicLoading>
-    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,12 +15,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- All four libraries are already shipped by Jellyfin 12+ Server runtime -->
     <PackageReference Include="Jellyfin.Controller" Version="12.0.0" ExcludeAssets="runtime" />
     <PackageReference Include="Jellyfin.Model" Version="12.0.0" ExcludeAssets="runtime" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
-    <PackageReference Include="SharpCompress" Version="0.50.12" />
-    <PackageReference Include="SkiaSharp" Version="4.158.0" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.158.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.11" ExcludeAssets="runtime" />
+    <PackageReference Include="SharpCompress" Version="0.50.4" ExcludeAssets="runtime" />
+    <PackageReference Include="SkiaSharp" Version="3.119.4" ExcludeAssets="runtime" />
   </ItemGroup>
 
   <ItemGroup>
