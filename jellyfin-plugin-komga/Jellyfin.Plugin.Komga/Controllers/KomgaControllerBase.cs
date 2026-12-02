@@ -42,6 +42,11 @@ public abstract class KomgaControllerBase : ControllerBase
         var auth = await AuthService.AuthenticateAsync(HttpContext).ConfigureAwait(false);
         if (auth is null)
         {
+            // Trigger OkHttp Basic authenticator for Tachiyomi/Mihon while avoiding browser Basic auth popups for next-ui (XHR)
+            if (!string.Equals(Request.Headers["X-Requested-With"].ToString(), "XMLHttpRequest", StringComparison.OrdinalIgnoreCase))
+            {
+                Response.Headers["WWW-Authenticate"] = "Basic realm=\"Komga\"";
+            }
             return (null, Unauthorized(new { message = "Jellyfin authentication required" }));
         }
 

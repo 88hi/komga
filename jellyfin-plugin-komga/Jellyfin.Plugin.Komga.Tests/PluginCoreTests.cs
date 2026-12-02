@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Jellyfin.Plugin.Komga.Auth;
 using Jellyfin.Plugin.Komga.Controllers;
 using Jellyfin.Plugin.Komga.Data;
 using Jellyfin.Plugin.Komga.Models;
@@ -455,6 +456,37 @@ public class PluginCoreTests : IDisposable
         Assert.Equal("Komga", pkgDoc.RootElement.GetProperty("name").GetString());
         Assert.Equal("8f4a7e3b-5c2d-4e9a-9f1b-6d2c3a4e5f01", pkgDoc.RootElement.GetProperty("guid").GetString());
         Assert.Equal("1.0.0.0", pkgDoc.RootElement.GetProperty("versions")[0].GetProperty("VersionNumber").GetString());
+    }
+
+    [Fact]
+    public void TachiyomiCompatibility_ParsesBasicAuthApiKeyLuceneAndConvertsImages()
+    {
+        var basic = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("su:p@ss:word"));
+        Assert.True(KomgaAuthService.TryParseBasicAuth(basic, out var user, out var pass));
+        Assert.Equal("su", user);
+        Assert.Equal("p@ss:word", pass);
+
+        var emptyPass = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("su:"));
+        Assert.True(KomgaAuthService.TryParseBasicAuth(emptyPass, out var u2, out var p2));
+        Assert.Equal("su", u2);
+        Assert.Equal("", p2);
+
+        Assert.False(KomgaAuthService.TryParseBasicAuth("MediaBrowser Token=\"abc\"", out _, out _));
+
+        var ctx = new DefaultHttpContext();
+        ctx.Request.Headers["X-API-Key"] = "jf-api-key-123";
+        var tokens = KomgaAuthService.ExtractCandidateTokens(ctx).ToList();
+        Assert.Contains("jf-api-key-123", tokens);
+
+        Assert.Equal("Re:Zero - Starting Life [ZH]", KomgaQueryService.UnescapeLuceneSearch(@"Re\:Zero \- Starting Life \[ZH\]"));
+
+        var jpg = CreateSampleJpeg(100, 120, SKColors.MediumPurple);
+        var png = ArchiveReader.ConvertImage(jpg, "png");
+        Assert.NotNull(png);
+        Assert.Equal("image/png", png!.Value.MediaType);
+        Assert.True(png.Value.Bytes.Length > 8);
+        Assert.Equal(0x89, png.Value.Bytes[0]);
+        Assert.Equal((byte)'P', png.Value.Bytes[1]);
     }
 
     private sealed class StubApplicationPaths : IApplicationPaths

@@ -116,7 +116,7 @@ public static class ArchiveReader
         using var archive = ArchiveFactory.OpenArchive(filePath);
         var entry = archive.Entries
             .Where(e => !e.IsDirectory && e.Size > 0 && IsImageEntry(e.Key))
-            .OrderBy(e => e.Key, NaturalSortComparer.Instance)
+            .OrderBy(e => e.Key ?? string.Empty, NaturalSortComparer.Instance)
             .FirstOrDefault();
         if (entry is null) return null;
 
@@ -304,6 +304,32 @@ public static class ArchiveReader
             {
                 resized?.Dispose();
             }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static (byte[] Bytes, string MediaType)? ConvertImage(byte[] sourceImageBytes, string format)
+    {
+        try
+        {
+            var fmt = format.Trim().ToLowerInvariant();
+            var (skFormat, mediaType, quality) = fmt switch
+            {
+                "png" => (SKEncodedImageFormat.Png, "image/png", 100),
+                "jpeg" or "jpg" => (SKEncodedImageFormat.Jpeg, "image/jpeg", 90),
+                "webp" => (SKEncodedImageFormat.Webp, "image/webp", 90),
+                _ => (SKEncodedImageFormat.Png, "image/png", 100),
+            };
+
+            using var bmp = SKBitmap.Decode(sourceImageBytes);
+            if (bmp is null || bmp.Width <= 0 || bmp.Height <= 0) return null;
+
+            using var img = SKImage.FromBitmap(bmp);
+            using var data = img.Encode(skFormat, quality);
+            return (data.ToArray(), mediaType);
         }
         catch
         {

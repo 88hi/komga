@@ -138,12 +138,18 @@ public class ReadListsController : KomgaControllerBase
         var (page, size, unpaged) = ExtractPaging(Request.Query);
         var libraryIds = ExtractQueryStringList(Request.Query, "library_id");
         var readStatusFilter = ExtractQueryStringList(Request.Query, "read_status");
+        var mediaStatuses = ExtractQueryStringList(Request.Query, "media_status");
+        var deletedFilter = Request.Query.TryGetValue("deleted", out var delRaw) && bool.TryParse(delRaw.FirstOrDefault(), out var delVal)
+            ? (bool?)delVal
+            : null;
         var booksById = _query.GetAllVisibleBooks(auth!).ToDictionary(b => b.Id, b => b);
 
         var items = rl.BookIds
             .Select(bid => booksById.TryGetValue(bid, out var b) ? b : null)
             .Where(b => b is not null)
             .Select(b => b!)
+            .Where(b => deletedFilter is null || b.Deleted == deletedFilter.Value)
+            .Where(b => mediaStatuses.Count == 0 || mediaStatuses.Contains(b.Media.Status, StringComparer.OrdinalIgnoreCase))
             .Where(b => libraryIds.Count == 0 || libraryIds.Contains(b.LibraryId, StringComparer.OrdinalIgnoreCase))
             .Where(b =>
             {
@@ -156,6 +162,83 @@ public class ReadListsController : KomgaControllerBase
             .ToList();
 
         return Ok(PageDto<BookDto>.FromList(items, page, size, unpaged));
+    }
+
+    [HttpGet("komga/api/v1/readlists/{id}/read-progress/tachiyomi")]
+    public async Task<IActionResult> GetReadListTachiyomiReadProgress(string id)
+    {
+        var (auth, err) = await RequireAuthAsync().ConfigureAwait(false);
+        if (err is not null) return err;
+
+        var rl = _db.GetReadListById(id);
+        if (rl is null) return NotFound();
+
+        var booksById = _query.GetAllVisibleBooks(auth!).ToDictionary(b => b.Id, b => b);
+        var books = rl.BookIds
+            .Select(bid => booksById.TryGetValue(bid, out var b) ? b : null)
+            .Where(b => b is not null && !b.Deleted)
+            .Select(b => b!)
+            .ToList();
+
+        var readCount = 0;
+        var inProgressCount = 0;
+        var unreadCount = 0;
+        var lastContinuous = 0;
+        var continuous = true;
+
+        foreach (var b in books)
+        {
+            if (b.ReadProgress?.Completed == true)
+            {
+                readCount++;
+                if (continuous) lastContinuous++;
+            }
+            else
+            {
+                continuous = false;
+                if (b.ReadProgress is not null) inProgressCount++;
+                else unreadCount++;
+            }
+        }
+
+        return Ok(new
+        {
+            booksCount = books.Count,
+            booksReadCount = readCount,
+            booksUnreadCount = unreadCount,
+            booksInProgressCount = inProgressCount,
+            lastReadContinuousIndex = lastContinuous,
+        });
+    }
+
+    [HttpPut("komga/api/v1/readlists/{id}/read-progress/tachiyomi")]
+    public async Task<IActionResult> UpdateReadListTachiyomiReadProgress(string id, [FromBody] TachiyomiReadProgressUpdateDto body)
+    {
+        var (auth, err) = await RequireAuthAsync().ConfigureAwait(false);
+        if (err is not null) return err;
+
+        var rl = _db.GetReadListById(id);
+        if (rl is null) return NotFound();
+
+        var target = Math.Max(0, body.LastBookRead);
+        for (var i = 0; i < rl.BookIds.Count; i++)
+        {
+            var br = _db.GetBookRow(rl.BookIds[i]);
+            if (br is null || !_query.IsLibraryAllowed(auth!, br.LibraryId)) continue;
+
+            if (i < target)
+            {
+                _db.UpsertReadProgress(br.Id, auth!.KomgaUser.Id, Math.Max(1, br.Media.PagesCount), completed: true);
+                _query.SyncReadProgressToJellyfin(auth, br.Url, completed: true);
+            }
+            else
+            {
+                _db.DeleteReadProgress(br.Id, auth!.KomgaUser.Id);
+                _query.SyncReadProgressToJellyfin(auth, br.Url, completed: false);
+            }
+        }
+
+        return NoContent();
     }
 
     [HttpGet("komga/api/v1/readlists/{id}/books/{bookId}/previous")]

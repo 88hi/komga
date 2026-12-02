@@ -139,17 +139,31 @@ public class ReferentialController : KomgaControllerBase
         return Ok(years);
     }
 
-    [HttpGet("komga/api/v2/authors")]
     [HttpGet("komga/api/v1/authors")]
+    public async Task<IActionResult> GetAuthorsV1([FromQuery] string? search = null, [FromQuery] string? role = null)
+    {
+        var (auth, err) = await RequireAuthAsync().ConfigureAwait(false);
+        if (err is not null) return err;
+
+        var authors = QueryAuthors(auth!, search, role);
+        return Ok(authors);
+    }
+
+    [HttpGet("komga/api/v2/authors")]
     public async Task<IActionResult> GetAuthors([FromQuery] string? search = null, [FromQuery] string? role = null)
     {
         var (auth, err) = await RequireAuthAsync().ConfigureAwait(false);
         if (err is not null) return err;
 
         var (page, size, unpaged) = ExtractPaging(Request.Query);
-        var libIds = ExtractQueryStringList(Request.Query, "library_id");
+        var authors = QueryAuthors(auth!, search, role);
+        return Ok(PageDto<AuthorDto>.FromList(authors, page, size, unpaged));
+    }
 
-        var authors = _query.GetAllVisibleSeries(auth!)
+    private List<AuthorDto> QueryAuthors(KomgaAuthResult auth, string? search, string? role)
+    {
+        var libIds = ExtractQueryStringList(Request.Query, "library_id");
+        return _query.GetAllVisibleSeries(auth)
             .Where(s => libIds.Count == 0 || libIds.Contains(s.LibraryId, StringComparer.OrdinalIgnoreCase))
             .SelectMany(s => s.BooksMetadata.Authors)
             .Where(a => string.IsNullOrWhiteSpace(search) || a.Name.Contains(search, StringComparison.OrdinalIgnoreCase))
@@ -158,8 +172,6 @@ public class ReferentialController : KomgaControllerBase
             .Select(g => g.First())
             .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
-
-        return Ok(PageDto<AuthorDto>.FromList(authors, page, size, unpaged));
     }
 
     [HttpGet("komga/api/v2/authors/names")]

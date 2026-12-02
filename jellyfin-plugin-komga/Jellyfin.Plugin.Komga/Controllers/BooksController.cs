@@ -213,7 +213,7 @@ public class BooksController : KomgaControllerBase
     }
 
     [HttpGet("komga/api/v1/books/{bookId}/pages/{pageNumber:int}")]
-    public async Task<IActionResult> GetBookPage(string bookId, int pageNumber)
+    public async Task<IActionResult> GetBookPage(string bookId, int pageNumber, [FromQuery] string? convert = null)
     {
         var (auth, err) = await RequireAuthAsync().ConfigureAwait(false);
         if (err is not null) return err;
@@ -229,8 +229,19 @@ public class BooksController : KomgaControllerBase
         var bytes = ArchiveReader.ReadPageBytes(br.Url, page.FileName);
         if (bytes is null) return NotFound();
 
+        var contentType = page.MediaType;
+        if (!string.IsNullOrWhiteSpace(convert))
+        {
+            var converted = ArchiveReader.ConvertImage(bytes, convert);
+            if (converted is not null)
+            {
+                bytes = converted.Value.Bytes;
+                contentType = converted.Value.MediaType;
+            }
+        }
+
         Response.Headers.CacheControl = "private, max-age=86400";
-        return File(bytes, page.MediaType);
+        return File(bytes, contentType);
     }
 
     [HttpGet("komga/api/v1/books/{bookId}/pages/{pageNumber:int}/thumbnail")]

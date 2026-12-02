@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Jellyfin.Data.Queries;
 using Jellyfin.Database.Implementations.Entities;
@@ -6,6 +9,7 @@ using Jellyfin.Plugin.Komga.Models;
 using MediaBrowser.Controller.Devices;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Net;
+using MediaBrowser.Controller.Security;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Entities;
 using Microsoft.AspNetCore.Http;
@@ -27,8 +31,11 @@ public sealed class KomgaAuthResult
 public partial class KomgaAuthService
 {
     public const string TokenCookieName = "KOMGA_JF_TOKEN";
+    private static readonly ConcurrentDictionary<string, (Guid UserId, DateTime ExpiresUtc)> BasicAuthCache = new(StringComparer.Ordinal);
+    private static readonly TimeSpan BasicAuthCacheTtl = TimeSpan.FromMinutes(5);
 
     private readonly IAuthorizationContext _authorizationContext;
+    private readonly IAuthenticationManager _authenticationManager;
     private readonly IDeviceManager _deviceManager;
     private readonly ISessionManager _sessionManager;
     private readonly IUserManager _userManager;
@@ -37,6 +44,7 @@ public partial class KomgaAuthService
 
     public KomgaAuthService(
         IAuthorizationContext authorizationContext,
+        IAuthenticationManager authenticationManager,
         IDeviceManager deviceManager,
         ISessionManager sessionManager,
         IUserManager userManager,
@@ -44,6 +52,7 @@ public partial class KomgaAuthService
         ILogger<KomgaAuthService> logger)
     {
         _authorizationContext = authorizationContext;
+        _authenticationManager = authenticationManager;
         _deviceManager = deviceManager;
         _sessionManager = sessionManager;
         _userManager = userManager;
@@ -64,14 +73,24 @@ public partial class KomgaAuthService
                 user = authInfo.User;
                 token = authInfo.Token;
             }
+            else if (authInfo.IsAuthenticated && authInfo.IsApiKey)
+            {
+                user = GetPrimaryAdminUser();
+                token = authInfo.Token;
+            }
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "AuthorizationContext lookup failed");
         }
 
-        // Fallback token extraction for Jellyfin 12+ (where EnableLegacyAuthorization defaults to false)
-        // and for <img>, downloads, and SSE EventSource requests authenticated via KOMGA_JF_TOKEN cookie.
+        // Fallback 1: HTTP Basic Auth (used by Tachiyomi / Mihon Komga extension with Jellyfin username & password)
+        if (user is null && TryParseBasicAuth(httpContext.Request.Headers["Authorization"].ToString(), out var basicUser, out var basicPass))
+        {
+            user = await AuthenticateBasicAsync(basicUser, basicPass, httpContext).ConfigureAwait(false);
+        }
+
+        // Fallback 2: Token & X-API-Key extraction for Jellyfin 12+, Tachiyomi/Mihon X-API-Key, cookies (<img>/SSE), and query params
         if (user is null)
         {
             foreach (var candidate in ExtractCandidateTokens(httpContext))
@@ -111,6 +130,75 @@ public partial class KomgaAuthService
         }
 
         return BuildAuthResult(user, token);
+    }
+
+    internal static bool TryParseBasicAuth(string? authorizationHeader, out string username, out string password)
+    {
+        username = string.Empty;
+        password = string.Empty;
+        if (string.IsNullOrWhiteSpace(authorizationHeader)) return false;
+        if (!authorizationHeader.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase)) return false;
+
+        var encoded = authorizationHeader["Basic ".Length..].Trim();
+        if (string.IsNullOrEmpty(encoded)) return false;
+
+        try
+        {
+            var rawBytes = Convert.FromBase64String(encoded);
+            var decoded = Encoding.UTF8.GetString(rawBytes);
+            var sep = decoded.IndexOf(':');
+            if (sep <= 0) return false;
+
+            username = decoded[..sep];
+            password = decoded[(sep + 1)..];
+            return !string.IsNullOrWhiteSpace(username);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task<User?> AuthenticateBasicAsync(string username, string password, HttpContext httpContext)
+    {
+        var cacheKey = ComputeBasicCacheKey(username, password);
+        var now = DateTime.UtcNow;
+        if (BasicAuthCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > now)
+        {
+            var cachedUser = _userManager.GetUserById(cached.UserId);
+            if (cachedUser is not null) return cachedUser;
+        }
+
+        try
+        {
+            var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
+            var authenticated = await _userManager
+                .AuthenticateUser(username, password, remoteIp, isUserSession: false)
+                .ConfigureAwait(false);
+            if (authenticated is not null)
+            {
+                BasicAuthCache[cacheKey] = (authenticated.Id, now.Add(BasicAuthCacheTtl));
+                return authenticated;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Basic auth failed for user {Username}", username);
+        }
+
+        return null;
+    }
+
+    private static string ComputeBasicCacheKey(string username, string password)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{username.ToLowerInvariant()}\0{password}"));
+        return Convert.ToHexString(hash);
+    }
+
+    private User? GetPrimaryAdminUser()
+    {
+        return _userManager.GetUsers().FirstOrDefault(u => HasPermission(u, PermissionKind.IsAdministrator))
+            ?? _userManager.GetFirstUser();
     }
 
     private async Task<User?> ResolveUserByTokenAsync(string rawToken, HttpContext httpContext)
@@ -153,12 +241,33 @@ public partial class KomgaAuthService
             _logger.LogDebug(ex, "SessionManager token lookup failed");
         }
 
+        // 3. Fallback to Jellyfin API Keys (for Tachiyomi/Mihon X-API-Key header)
+        try
+        {
+            var apiKeys = await _authenticationManager.GetApiKeys().ConfigureAwait(false);
+            if (apiKeys.Any(k => string.Equals(k.AccessToken, rawToken, StringComparison.Ordinal)))
+            {
+                return GetPrimaryAdminUser();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "API key lookup failed");
+        }
+
         return null;
     }
 
-    private static IEnumerable<string> ExtractCandidateTokens(HttpContext httpContext)
+    internal static IEnumerable<string> ExtractCandidateTokens(HttpContext httpContext)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        // X-API-Key (Tachiyomi / Mihon Komga extension API key header)
+        if (httpContext.Request.Headers.TryGetValue("X-API-Key", out var komgaApiKey))
+        {
+            var t = komgaApiKey.ToString().Trim();
+            if (!string.IsNullOrEmpty(t) && seen.Add(t)) yield return t;
+        }
 
         // Authorization: MediaBrowser Token="..." or Emby Token="..."
         if (httpContext.Request.Headers.TryGetValue("Authorization", out var authHeader))

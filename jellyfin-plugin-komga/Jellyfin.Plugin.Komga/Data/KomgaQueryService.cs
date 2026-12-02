@@ -230,6 +230,13 @@ public class KomgaQueryService
 
     // ─── Search & Filtering ─────────────────────────────────────────────────
 
+    internal static string UnescapeLuceneSearch(string raw)
+    {
+        var trimmed = raw.Trim();
+        if (!trimmed.Contains('\\')) return trimmed;
+        return System.Text.RegularExpressions.Regex.Replace(trimmed, @"\\([\-+&|!(){}\[\]^""~*?:\\/])", "$1");
+    }
+
     public List<SeriesDto> SearchSeries(KomgaAuthResult auth, SearchRequestDto? search, IEnumerable<string>? sortParams)
     {
         var all = GetAllVisibleSeries(auth);
@@ -243,7 +250,7 @@ public class KomgaQueryService
 
         if (!string.IsNullOrWhiteSpace(search?.FullTextSearch))
         {
-            var term = search.FullTextSearch.Trim();
+            var term = UnescapeLuceneSearch(search.FullTextSearch);
             filtered = filtered.Where(s =>
                 s.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                 s.Metadata.Title.Contains(term, StringComparison.OrdinalIgnoreCase) ||
@@ -270,7 +277,7 @@ public class KomgaQueryService
 
         if (!string.IsNullOrWhiteSpace(search?.FullTextSearch))
         {
-            var term = search.FullTextSearch.Trim();
+            var term = UnescapeLuceneSearch(search.FullTextSearch);
             filtered = filtered.Where(b =>
                 b.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                 b.Metadata.Title.Contains(term, StringComparison.OrdinalIgnoreCase) ||

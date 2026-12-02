@@ -510,3 +510,9 @@ public class ClientSettingGlobalUpdateDto
     public string Value { get; set; } = string.Empty;
     public bool AllowUnauthorized { get; set; }
 }
+
+public class TachiyomiReadProgressUpdateDto
+{
+    public int LastBookRead { get; set; }
+    public float? LastBookNumberSortRead { get; set; }
+}

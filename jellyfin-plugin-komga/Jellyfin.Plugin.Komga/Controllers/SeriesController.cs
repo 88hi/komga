@@ -112,6 +112,126 @@ public class SeriesController : KomgaControllerBase
         return series is null ? NotFound() : Ok(series);
     }
 
+    [HttpGet("komga/api/v1/series/{seriesId}/books")]
+    public async Task<IActionResult> GetSeriesBooks(string seriesId)
+    {
+        var (auth, err) = await RequireAuthAsync().ConfigureAwait(false);
+        if (err is not null) return err;
+
+        var sr = _db.GetSeriesRow(seriesId);
+        if (sr is null || !_query.IsLibraryAllowed(auth!, sr.LibraryId)) return NotFound();
+
+        var (page, size, unpaged) = ExtractPaging(Request.Query);
+        var sort = ExtractSort(Request.Query);
+        var mediaStatuses = ExtractQueryStringList(Request.Query, "media_status");
+        var readStatuses = ExtractQueryStringList(Request.Query, "read_status");
+        var deletedFilter = Request.Query.TryGetValue("deleted", out var delRaw) && bool.TryParse(delRaw.FirstOrDefault(), out var delVal)
+            ? (bool?)delVal
+            : null;
+
+        var progressByBook = _db.GetReadProgressByUser(auth!.KomgaUser.Id);
+        var items = _db.GetBooksBySeries(seriesId)
+            .Select(b => KomgaQueryService.BuildBookDto(b, sr, progressByBook.TryGetValue(b.Id, out var rp) ? rp : null))
+            .Where(b => deletedFilter is null || b.Deleted == deletedFilter.Value)
+            .Where(b => mediaStatuses.Count == 0 || mediaStatuses.Contains(b.Media.Status, StringComparer.OrdinalIgnoreCase))
+            .Where(b =>
+            {
+                if (readStatuses.Count == 0) return true;
+                var status = b.ReadProgress is null ? "UNREAD"
+                    : b.ReadProgress.Completed ? "READ"
+                    : "IN_PROGRESS";
+                return readStatuses.Contains(status, StringComparer.OrdinalIgnoreCase);
+            })
+            .ToList();
+
+        var sorted = KomgaQueryService.SortBooks(items, sort.Count > 0 ? sort : new[] { "metadata.numberSort,asc" });
+        return Ok(PageDto<BookDto>.FromList(sorted, page, size, unpaged));
+    }
+
+    [HttpGet("komga/api/v1/series/{seriesId}/read-progress/tachiyomi")]
+    [HttpGet("komga/api/v2/series/{seriesId}/read-progress/tachiyomi")]
+    public async Task<IActionResult> GetSeriesTachiyomiReadProgress(string seriesId)
+    {
+        var (auth, err) = await RequireAuthAsync().ConfigureAwait(false);
+        if (err is not null) return err;
+
+        var sr = _db.GetSeriesRow(seriesId);
+        if (sr is null || !_query.IsLibraryAllowed(auth!, sr.LibraryId)) return NotFound();
+
+        var books = _db.GetBooksBySeries(seriesId)
+            .Where(b => !b.Deleted)
+            .OrderBy(b => b.Metadata.NumberSort)
+            .ThenBy(b => b.Number)
+            .ToList();
+        var progressByBook = _db.GetReadProgressByUser(auth!.KomgaUser.Id);
+
+        var readCount = 0;
+        var inProgressCount = 0;
+        var unreadCount = 0;
+        var lastContinuous = 0;
+        var continuous = true;
+
+        foreach (var b in books)
+        {
+            if (progressByBook.TryGetValue(b.Id, out var rp) && rp.Completed)
+            {
+                readCount++;
+                if (continuous) lastContinuous++;
+            }
+            else
+            {
+                continuous = false;
+                if (progressByBook.ContainsKey(b.Id)) inProgressCount++;
+                else unreadCount++;
+            }
+        }
+
+        return Ok(new
+        {
+            booksCount = books.Count,
+            booksReadCount = readCount,
+            booksUnreadCount = unreadCount,
+            booksInProgressCount = inProgressCount,
+            lastReadContinuousIndex = lastContinuous,
+        });
+    }
+
+    [HttpPut("komga/api/v1/series/{seriesId}/read-progress/tachiyomi")]
+    [HttpPut("komga/api/v2/series/{seriesId}/read-progress/tachiyomi")]
+    public async Task<IActionResult> UpdateSeriesTachiyomiReadProgress(string seriesId, [FromBody] TachiyomiReadProgressUpdateDto body)
+    {
+        var (auth, err) = await RequireAuthAsync().ConfigureAwait(false);
+        if (err is not null) return err;
+
+        var sr = _db.GetSeriesRow(seriesId);
+        if (sr is null || !_query.IsLibraryAllowed(auth!, sr.LibraryId)) return NotFound();
+
+        var books = _db.GetBooksBySeries(seriesId)
+            .Where(b => !b.Deleted)
+            .OrderBy(b => b.Metadata.NumberSort)
+            .ThenBy(b => b.Number)
+            .ToList();
+
+        var target = Math.Max(0, body.LastBookRead);
+        for (var i = 0; i < books.Count; i++)
+        {
+            var b = books[i];
+            if (i < target)
+            {
+                _db.UpsertReadProgress(b.Id, auth!.KomgaUser.Id, Math.Max(1, b.Media.PagesCount), completed: true);
+                _query.SyncReadProgressToJellyfin(auth, b.Url, completed: true);
+            }
+            else
+            {
+                _db.DeleteReadProgress(b.Id, auth!.KomgaUser.Id);
+                _query.SyncReadProgressToJellyfin(auth, b.Url, completed: false);
+            }
+        }
+
+        _sse.Publish("ReadProgressSeriesChanged", new { seriesId, userId = auth!.KomgaUser.Id });
+        return NoContent();
+    }
+
     [HttpGet("komga/api/v1/series/{seriesId}/collections")]
     public async Task<IActionResult> GetSeriesCollections(string seriesId)
     {
