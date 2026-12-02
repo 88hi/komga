@@ -22,6 +22,7 @@
 
 <script lang="ts" setup>
 import { useCurrentUser } from '@/colada/users'
+import { redirectToJellyfinLogin } from '@/api/jellyfin'
 
 definePage({ alias: '/next' })
 
@@ -39,14 +40,11 @@ async function checkAuthenticated() {
       void router.push('/')
     }
   } else if (error.value) {
-    await nextTick()
-    void router.push({ name: '/login', query: { redirect: route.query.redirect } })
+    redirectToJellyfinLogin()
   }
 }
 
 onMounted(() => checkAuthenticated())
-
-// TODO: exchange header token for cookie
 </script>
 
 <route lang="yaml">

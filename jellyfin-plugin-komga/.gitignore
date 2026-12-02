@@ -1,0 +1,4 @@
+bin/
+obj/
+dist/
+Jellyfin.Plugin.Komga/Web/Assets/ui/

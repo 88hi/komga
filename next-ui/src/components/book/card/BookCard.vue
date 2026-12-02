@@ -34,7 +34,7 @@ import { useCurrentUser } from '@/colada/users'
 import { MediaStatus, mediaStatusMessages } from '@/types/MediaStatus'
 import { useBookReadProgress } from '@/composables/book/useBookReadProgress'
 import { useBook } from '@/composables/book/useBook'
-import { bookReaderUrl } from '@/api/links'
+import { bookReaderRoute } from '@/api/links'
 import type { BookDto } from '@/generated/openapi'
 import { useImageCacheStore } from '@/stores/image-cache'
 import { BrowsingContextKey, formatBrowsingContextAsQueryParam } from '@/functions/browsing-context'
@@ -45,6 +45,7 @@ import { getFileSize } from '@/functions/filesize'
 import { useEditDialog } from '@/composables/entity/useEditDialog'
 
 const intl = useIntl()
+const router = useRouter()
 const cacheStore = useImageCacheStore()
 
 const id = useId()
@@ -183,7 +184,7 @@ const linkTo = computed<RouteLocationObject>(() => ({
 }))
 
 const { isAdmin } = useCurrentUser()
-const { canRead, isEpubReader } = useBook(book)
+const { canRead } = useBook(book)
 const quickActionIcon = computed(() => (isAdmin.value ? 'i-mdi:pencil' : undefined))
 const quickActionProps = computed(() => ({
   id: `${id}_quick`,
@@ -208,6 +209,6 @@ function showEditMetadataDialog() {
 const menuActivator = ref()
 
 function openReader() {
-  window.open(bookReaderUrl(book.value.id, isEpubReader.value), '_blank')
+  void router.push(bookReaderRoute(book.value.id))
 }
 </script>

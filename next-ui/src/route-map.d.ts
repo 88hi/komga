@@ -78,6 +78,13 @@ declare module 'vue-router/auto-routes' {
       '/book/:id',
       { id: ParamValue<true> },
       { id: ParamValue<false> },
+      | '/book/[id]/read'
+    >,
+    '/book/[id]/read': RouteRecordInfo<
+      '/book/[id]/read',
+      '/book/:id/read',
+      { id: ParamValue<true> },
+      { id: ParamValue<false> },
       | never
     >,
     '/claim': RouteRecordInfo<
@@ -352,10 +359,19 @@ declare module 'vue-router/auto-routes' {
     'src/pages/book/[id].vue': {
       routes:
         | '/book/[id]'
+        | '/book/[id]/read'
+      views:
+        | 'default'
+      pathParamNames:
+        | 'id'
+    }
+    'src/pages/book/[id]/read.vue': {
+      routes:
+        | '/book/[id]/read'
       views:
         | never
       pathParamNames:
-        | 'id'
+        | never
     }
     'src/pages/claim.vue': {
       routes:

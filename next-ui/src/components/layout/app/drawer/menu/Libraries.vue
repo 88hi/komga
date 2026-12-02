@@ -12,27 +12,6 @@
   >
     <template #append>
       <v-icon-btn
-        v-if="isAdmin"
-        v-ktooltip:bottom="
-          $formatMessage({
-            description: 'Add library button: tooltip',
-            defaultMessage: 'Create library',
-            id: '70/wK4',
-          })
-        "
-        icon="i-mdi:plus"
-        variant="text"
-        :aria-label="
-          $formatMessage({
-            description: 'Add library button: aria label',
-            defaultMessage: 'add library',
-            id: '90yqRq',
-          })
-        "
-        @mouseenter="(event: Event) => (activator = event.currentTarget as Element)"
-        @click.prevent="createLibrary"
-      />
-      <v-icon-btn
         :id="id"
         icon="i-mdi:dots-vertical"
         variant="text"
@@ -85,18 +64,13 @@
 </template>
 
 <script setup lang="ts">
-import { useCurrentUser } from '@/colada/users'
-import { useCreateLibraryDialog } from '@/composables/library/useCreateLibraryDialog'
 import { useUserLibraries } from '@/composables/libraries'
 
 const { unpinned, pinned, refresh } = useUserLibraries()
-const { isAdmin } = useCurrentUser()
 
 const id = useId()
 const bottomSheet = ref(false)
 
 // ensure freshness, especially if libraries have been reordered
 void refresh()
-
-const { activator, prepareDialog: createLibrary } = useCreateLibraryDialog()
 </script>

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>Komga 漫画插件设置</title>
+</head>
+<body>
+    <div id="KomgaConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+        <div data-role="content">
+            <div class="content-primary">
+                <form id="KomgaConfigForm">
+                    <div class="sectionTitleContainer flex align-items-center">
+                        <h2 class="sectionTitle">Komga 漫画与阅读器插件</h2>
+                    </div>
+
+                    <div class="verticalSection">
+                        <p>本插件自动读取 Jellyfin 中所有 <strong>书籍（Books）</strong> 类型的媒体库，支持 CBZ / ZIP / CBR / RAR 格式扫描、ComicInfo.xml 元数据、合集（Collections）、阅读列表（ReadLists）及页码级阅读进度。</p>
+                    </div>
+
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="chkInjectSidebar" type="checkbox" is="emby-checkbox" />
+                            <span>在 Jellyfin 左侧导航栏注入漫画入口</span>
+                        </label>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="txtSidebarLabel">侧边栏菜单名称</label>
+                        <input id="txtSidebarLabel" type="text" is="emby-input" />
+                    </div>
+
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="chkSyncOnScan" type="checkbox" is="emby-checkbox" />
+                            <span>Jellyfin 扫描媒体库后自动同步漫画索引</span>
+                        </label>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="txtThumbHeight">封面缩略图最大高度（像素）</label>
+                        <input id="txtThumbHeight" type="number" min="200" max="1200" is="emby-input" />
+                    </div>
+
+                    <div>
+                        <button is="emby-button" type="submit" class="raised button-submit block emby-button">
+                            <span>保存设置</span>
+                        </button>
+                    </div>
+                </form>
+
+                <div class="verticalSection" style="margin-top: 2em;">
+                    <h3>状态与操作</h3>
+                    <p id="komgaStatusText">正在加载状态...</p>
+                    <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+                        <button id="btnRescanAll" is="emby-button" type="button" class="raised emby-button">
+                            <span>立即扫描全部 Books 媒体库</span>
+                        </button>
+                        <a href="/komga/" target="_blank" is="emby-linkbutton" class="raised emby-button">
+                            <span>在新标签页打开 Komga</span>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <script type="text/javascript">
+            var KomgaConfig = {
+                pluginUniqueId: '8f4a7e3b-5c2d-4e9a-9f1b-6d2c3a4e5f01'
+            };
+
+            function loadKomgaStatus() {
+                ApiClient.fetch({
+                    url: ApiClient.getUrl('komga/api/plugin/status'),
+                    type: 'GET',
+                    dataType: 'json'
+                }).then(function (data) {
+                    document.getElementById('komgaStatusText').textContent =
+                        '已索引书库: ' + data.librariesCount +
+                        ' | 系列: ' + data.seriesCount +
+                        ' | 漫画书: ' + data.booksCount +
+                        (data.scanning ? ' (正在扫描中...)' : '');
+                }).catch(function () {
+                    document.getElementById('komgaStatusText').textContent = '无法获取插件状态。';
+                });
+            }
+
+            document.querySelector('#KomgaConfigPage').addEventListener('pageshow', function () {
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(KomgaConfig.pluginUniqueId).then(function (config) {
+                    document.getElementById('chkInjectSidebar').checked = config.InjectSidebarEntry !== false;
+                    document.getElementById('txtSidebarLabel').value = config.SidebarLabel || '漫画 / Komga';
+                    document.getElementById('chkSyncOnScan').checked = config.SyncOnJellyfinScan !== false;
+                    document.getElementById('txtThumbHeight').value = config.ThumbnailMaxHeight || 600;
+                    Dashboard.hideLoadingMsg();
+                });
+                loadKomgaStatus();
+            });
+
+            document.querySelector('#KomgaConfigForm').addEventListener('submit', function (e) {
+                e.preventDefault();
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(KomgaConfig.pluginUniqueId).then(function (config) {
+                    config.InjectSidebarEntry = document.getElementById('chkInjectSidebar').checked;
+                    config.SidebarLabel = document.getElementById('txtSidebarLabel').value || '漫画 / Komga';
+                    config.SyncOnJellyfinScan = document.getElementById('chkSyncOnScan').checked;
+                    config.ThumbnailMaxHeight = parseInt(document.getElementById('txtThumbHeight').value, 10) || 600;
+                    ApiClient.updatePluginConfiguration(KomgaConfig.pluginUniqueId, config).then(function (result) {
+                        Dashboard.processPluginConfigurationUpdateResult(result);
+                    });
+                });
+                return false;
+            });
+
+            document.getElementById('btnRescanAll').addEventListener('click', function () {
+                ApiClient.fetch({
+                    url: ApiClient.getUrl('komga/api/plugin/scan-all'),
+                    type: 'POST'
+                }).then(function () {
+                    Dashboard.alert('已触发扫描任务！');
+                    setTimeout(loadKomgaStatus, 1500);
+                });
+            });
+        </script>
+    </div>
+</body>
+</html>

@@ -14,11 +14,11 @@
 
 <script setup lang="ts">
 import { useLogout } from '@/colada/users'
+import { redirectToJellyfinLogin } from '@/api/jellyfin'
 
-const router = useRouter()
 const { mutateAsync: logoutAsync } = useLogout()
 
 function performLogout() {
-  void logoutAsync().then(() => router.push({ name: '/login', query: { logout: '1' } }))
+  void logoutAsync().then(() => redirectToJellyfinLogin())
 }
 </script>

@@ -1,4 +1,5 @@
 import { ApiBaseUrl } from '@/api/base'
+import { getJellyfinToken } from '@/api/jellyfin'
 import * as v from 'valibot'
 import { client } from '@/generated/openapi/client.gen'
 
@@ -54,6 +55,13 @@ export function setupOpenapiClient() {
     // required to avoid browser basic-auth popups
     headers: { 'X-Requested-With': 'XMLHttpRequest' },
     throwOnError: true,
+  })
+  client.interceptors.request.use((request) => {
+    const token = getJellyfinToken()
+    if (token && !request.headers.has('X-Emby-Token')) {
+      request.headers.set('X-Emby-Token', token)
+    }
+    return request
   })
   client.interceptors.response.use(responseInterceptor)
   client.interceptors.error.use(errorInterceptor)

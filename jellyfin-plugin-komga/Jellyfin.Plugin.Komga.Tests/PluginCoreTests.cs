@@ -1,0 +1,279 @@
+using System.IO.Compression;
+using System.Text;
+using Jellyfin.Plugin.Komga.Data;
+using Jellyfin.Plugin.Komga.Models;
+using Jellyfin.Plugin.Komga.Scanner;
+using SkiaSharp;
+using Xunit;
+
+namespace Jellyfin.Plugin.Komga.Tests;
+
+public class PluginCoreTests : IDisposable
+{
+    private readonly string _tempDir;
+
+    public PluginCoreTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), "komga-jf-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_tempDir);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, true);
+        }
+        catch { }
+    }
+
+    private static byte[] CreateSampleJpeg(int width, int height, SKColor color)
+    {
+        using var bmp = new SKBitmap(width, height);
+        using var canvas = new SKCanvas(bmp);
+        canvas.Clear(color);
+        using var img = SKImage.FromBitmap(bmp);
+        using var data = img.Encode(SKEncodedImageFormat.Jpeg, 90);
+        return data.ToArray();
+    }
+
+    [Fact]
+    public void NaturalSortComparer_OrdersChapterNumbersNaturally()
+    {
+        var list = new[] { "ch10.cbz", "ch2.cbz", "ch1.cbz", "ch20.cbz" };
+        var sorted = list.OrderBy(x => x, NaturalSortComparer.Instance).ToArray();
+        Assert.Equal(new[] { "ch1.cbz", "ch2.cbz", "ch10.cbz", "ch20.cbz" }, sorted);
+    }
+
+    [Fact]
+    public void ArchiveReader_AnalyzesCbzAndGeneratesThumbnail()
+    {
+        var cbzPath = Path.Combine(_tempDir, "TestManga_01.cbz");
+        var page1 = CreateSampleJpeg(800, 1200, SKColors.CornflowerBlue);
+        var page2 = CreateSampleJpeg(1600, 1200, SKColors.Crimson);
+        const string comicInfo = """
+            <ComicInfo>
+              <Title>Chapter One</Title>
+              <Series>Test Manga</Series>
+              <Number>1</Number>
+              <Writer>Alice</Writer>
+              <Genre>Action, Adventure</Genre>
+              <Year>2024</Year>
+              <Month>5</Month>
+              <Day>10</Day>
+            </ComicInfo>
+            """;
+
+        using (var fs = File.Create(cbzPath))
+        using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+        {
+            var e1 = zip.CreateEntry("01.jpg");
+            using (var s = e1.Open()) s.Write(page1);
+
+            var e2 = zip.CreateEntry("02.jpg");
+            using (var s = e2.Open()) s.Write(page2);
+
+            var eXml = zip.CreateEntry("ComicInfo.xml");
+            using (var s = eXml.Open()) s.Write(Encoding.UTF8.GetBytes(comicInfo));
+        }
+
+        var result = ArchiveReader.Analyze(cbzPath, analyzeDimensions: true);
+        Assert.Equal(2, result.Pages.Count);
+        Assert.Equal("01.jpg", result.Pages[0].FileName);
+        Assert.Equal(800, result.Pages[0].Width);
+        Assert.Equal(1200, result.Pages[0].Height);
+        Assert.Equal(1600, result.Pages[1].Width);
+
+        Assert.NotNull(result.ComicInfo);
+        Assert.Equal("Chapter One", result.ComicInfo!.Title);
+        Assert.Equal("Test Manga", result.ComicInfo.Series);
+        Assert.Equal(1f, result.ComicInfo.NumberSort);
+        Assert.Contains("Action", result.ComicInfo.Genres);
+
+        var extracted = ArchiveReader.ReadPageBytes(cbzPath, "01.jpg");
+        Assert.NotNull(extracted);
+        var thumb = ArchiveReader.GenerateThumbnail(extracted!, 400);
+        Assert.NotNull(thumb);
+        Assert.Equal(400, thumb!.Value.Height);
+        Assert.True(thumb.Value.JpegBytes.Length > 0);
+    }
+
+    [Fact]
+    public void KomgaDb_PersistsLibrariesSeriesBooksProgressCollectionsAndReadLists()
+    {
+        var db = new KomgaDb(Path.Combine(_tempDir, "data"));
+        db.SyncLibraries(new List<(string, string, List<string>)>
+        {
+            ("lib1", "Comics", new List<string> { _tempDir })
+        });
+
+        var libs = db.GetLibraries();
+        Assert.Single(libs);
+        Assert.Equal("Comics", libs[0].Dto.Name);
+
+        var now = DateTime.UtcNow;
+        var series = new KomgaSeriesRow
+        {
+            Id = "ser1",
+            LibraryId = "lib1",
+            Name = "One Piece",
+            Url = Path.Combine(_tempDir, "One Piece"),
+            Oneshot = false,
+            Deleted = false,
+            Created = now,
+            LastModified = now,
+            FileLastModified = now,
+            Metadata = new SeriesMetadataDto { Title = "One Piece", TitleSort = "One Piece", Created = now, LastModified = now }
+        };
+        db.UpsertSeries(series);
+
+        var book = new KomgaBookRow
+        {
+            Id = "book1",
+            SeriesId = "ser1",
+            LibraryId = "lib1",
+            Name = "Vol 01",
+            Url = Path.Combine(_tempDir, "One Piece", "Vol 01.cbz"),
+            Number = 1,
+            Oneshot = false,
+            Deleted = false,
+            SizeBytes = 1024,
+            FileHash = "",
+            Created = now,
+            LastModified = now,
+            FileLastModified = now,
+            Media = new MediaDto { PagesCount = 10, Status = "READY", MediaProfile = "DIVINA" },
+            Pages = Enumerable.Range(1, 10).Select(i => new PageDto { Number = i, FileName = $"{i}.jpg" }).ToList(),
+            Metadata = new BookMetadataDto { Title = "Vol 01", Number = "1", NumberSort = 1, Created = now, LastModified = now }
+        };
+        db.UpsertBook(book);
+
+        var rp = db.UpsertReadProgress("book1", "user1", 5, false);
+        Assert.Equal(5, rp.Page);
+        Assert.False(rp.Completed);
+
+        var col = db.CreateCollection(new CollectionCreationDto
+        {
+            Name = "Favorites",
+            Ordered = true,
+            SeriesIds = new List<string> { "ser1" }
+        });
+        Assert.Single(col.SeriesIds);
+        Assert.Equal("Favorites", db.GetCollectionById(col.Id)?.Name);
+
+        var rl = db.CreateReadList(new ReadListCreationDto
+        {
+            Name = "Weekend Reading",
+            Summary = "Must read",
+            Ordered = true,
+            BookIds = new List<string> { "book1" }
+        });
+        Assert.Single(rl.BookIds);
+        Assert.Equal("Weekend Reading", db.GetReadListById(rl.Id)?.Name);
+
+        var thumbBytes = CreateSampleJpeg(200, 300, SKColors.DarkOrange);
+        var t1 = db.SaveThumbnail("BOOK", "book1", "GENERATED", true, "image/jpeg", 200, 300, thumbBytes, "gen_book1");
+        var t2 = db.SaveThumbnail("BOOK", "book1", "USER_UPLOADED", false, "image/jpeg", 200, 300, thumbBytes);
+        Assert.Equal(2, db.GetThumbnails("BOOK", "book1").Count);
+        Assert.Equal(t1.Id, db.GetSelectedThumbnail("BOOK", "book1")?.Id);
+
+        Assert.True(db.SelectThumbnail("BOOK", "book1", t2.Id));
+        Assert.Equal(t2.Id, db.GetSelectedThumbnail("BOOK", "book1")?.Id);
+        Assert.True(db.DeleteThumbnail("BOOK", "book1", t2.Id));
+        Assert.Single(db.GetThumbnails("BOOK", "book1"));
+    }
+
+    [Fact]
+    public void ComicInfoParser_ParsesAgeRatingsAndAuthors()
+    {
+        const string xml = """
+            <ComicInfo>
+              <Title>Special</Title>
+              <AgeRating>Mature 17+</AgeRating>
+              <Writer>Writer A, Writer B</Writer>
+              <Penciller>Artist C</Penciller>
+              <Web>https://example.com/comic</Web>
+            </ComicInfo>
+            """;
+        using var ms = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+        var meta = ComicInfoParser.Parse(ms);
+        Assert.NotNull(meta);
+        Assert.Equal(18, meta!.AgeRating);
+        Assert.Equal(3, meta.Authors.Count);
+        Assert.Single(meta.Links);
+    }
+
+    [Fact]
+    public void KomgaQueryService_AggregatesSeriesCountsAndSortsBooks()
+    {
+        var now = DateTime.UtcNow;
+        var sr = new KomgaSeriesRow
+        {
+            Id = "s1",
+            LibraryId = "l1",
+            Name = "Series",
+            Url = "/comics/Series",
+            Oneshot = false,
+            Deleted = false,
+            Created = now,
+            LastModified = now,
+            FileLastModified = now,
+            Metadata = new SeriesMetadataDto { Title = "Series", TitleSort = "Series", Created = now, LastModified = now }
+        };
+        var b1 = new KomgaBookRow
+        {
+            Id = "b1",
+            SeriesId = "s1",
+            LibraryId = "l1",
+            Name = "Ch 1",
+            Url = "/comics/Series/1.cbz",
+            Number = 1,
+            Oneshot = false,
+            Deleted = false,
+            SizeBytes = 100,
+            FileHash = "",
+            Created = now,
+            LastModified = now,
+            FileLastModified = now,
+            Media = new MediaDto { PagesCount = 20, Status = "READY", MediaProfile = "DIVINA" },
+            Pages = new List<PageDto>(),
+            Metadata = new BookMetadataDto { Title = "Ch 1", Number = "1", NumberSort = 1, Created = now, LastModified = now }
+        };
+        var b2 = new KomgaBookRow
+        {
+            Id = "b2",
+            SeriesId = "s1",
+            LibraryId = "l1",
+            Name = "Ch 2",
+            Url = "/comics/Series/2.cbz",
+            Number = 2,
+            Oneshot = false,
+            Deleted = false,
+            SizeBytes = 200,
+            FileHash = "",
+            Created = now,
+            LastModified = now,
+            FileLastModified = now,
+            Media = new MediaDto { PagesCount = 20, Status = "READY", MediaProfile = "DIVINA" },
+            Pages = new List<PageDto>(),
+            Metadata = new BookMetadataDto { Title = "Ch 2", Number = "2", NumberSort = 2, Created = now, LastModified = now }
+        };
+
+        var progress = new Dictionary<string, ReadProgressDto>
+        {
+            ["b1"] = new ReadProgressDto { Page = 20, Completed = true, ReadDate = now, Created = now, LastModified = now },
+            ["b2"] = new ReadProgressDto { Page = 5, Completed = false, ReadDate = now, Created = now, LastModified = now },
+        };
+
+        var dto = KomgaQueryService.BuildSeriesDto(sr, new List<KomgaBookRow> { b1, b2 }, progress);
+        Assert.Equal(2, dto.BooksCount);
+        Assert.Equal(1, dto.BooksReadCount);
+        Assert.Equal(1, dto.BooksInProgressCount);
+        Assert.Equal(0, dto.BooksUnreadCount);
+
+        var sortedDesc = KomgaQueryService.SortBooks(
+            new List<BookDto> { KomgaQueryService.BuildBookDto(b1, sr, null), KomgaQueryService.BuildBookDto(b2, sr, null) },
+            new[] { "metadata.numberSort,desc" });
+        Assert.Equal("b2", sortedDesc[0].Id);
+    }
+}

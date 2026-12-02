@@ -1,0 +1,1254 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Jellyfin.Plugin.Komga.Models;
+using Microsoft.Data.Sqlite;
+
+namespace Jellyfin.Plugin.Komga.Data;
+
+public sealed class KomgaSeriesRow
+{
+    public required string Id { get; init; }
+    public required string LibraryId { get; init; }
+    public required string Name { get; init; }
+    public required string Url { get; init; }
+    public required bool Oneshot { get; init; }
+    public required bool Deleted { get; init; }
+    public required DateTime Created { get; init; }
+    public required DateTime LastModified { get; init; }
+    public required DateTime FileLastModified { get; init; }
+    public required SeriesMetadataDto Metadata { get; init; }
+}
+
+public sealed class KomgaBookRow
+{
+    public required string Id { get; init; }
+    public required string SeriesId { get; init; }
+    public required string LibraryId { get; init; }
+    public required string Name { get; init; }
+    public required string Url { get; init; }
+    public required int Number { get; init; }
+    public required bool Oneshot { get; init; }
+    public required bool Deleted { get; init; }
+    public required long SizeBytes { get; init; }
+    public required string FileHash { get; init; }
+    public required DateTime Created { get; init; }
+    public required DateTime LastModified { get; init; }
+    public required DateTime FileLastModified { get; init; }
+    public required MediaDto Media { get; init; }
+    public required List<PageDto> Pages { get; init; }
+    public required BookMetadataDto Metadata { get; init; }
+}
+
+public sealed class KomgaThumbnailRow
+{
+    public required string Id { get; init; }
+    public required string OwnerType { get; init; } // BOOK, SERIES, COLLECTION, READLIST
+    public required string OwnerId { get; init; }
+    public required string Type { get; init; } // GENERATED, USER_UPLOADED
+    public required bool Selected { get; init; }
+    public required string MediaType { get; init; }
+    public required int Width { get; init; }
+    public required int Height { get; init; }
+    public required long FileSize { get; init; }
+    public required string FilePath { get; init; }
+}
+
+public class KomgaDb
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    private readonly string _connectionString;
+    public string ThumbnailsDirectory { get; }
+
+    public KomgaDb(string dataDirectory)
+    {
+        Directory.CreateDirectory(dataDirectory);
+        var dbPath = Path.Combine(dataDirectory, "komga.db");
+        ThumbnailsDirectory = Path.Combine(dataDirectory, "thumbnails");
+        Directory.CreateDirectory(ThumbnailsDirectory);
+
+        _connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = dbPath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Shared,
+        }.ToString();
+
+        InitializeSchema();
+    }
+
+    public SqliteConnection OpenConnection()
+    {
+        var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        using var pragma = conn.CreateCommand();
+        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;";
+        pragma.ExecuteNonQuery();
+        return conn;
+    }
+
+    public static string StableId(string input)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexString(bytes[..12]).ToLowerInvariant();
+    }
+
+    private void InitializeSchema()
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS libraries (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                root TEXT NOT NULL,
+                roots_json TEXT NOT NULL,
+                unavailable INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS series (
+                id TEXT PRIMARY KEY,
+                library_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                url TEXT NOT NULL,
+                oneshot INTEGER NOT NULL DEFAULT 0,
+                deleted INTEGER NOT NULL DEFAULT 0,
+                created TEXT NOT NULL,
+                last_modified TEXT NOT NULL,
+                file_last_modified TEXT NOT NULL,
+                metadata_json TEXT NOT NULL,
+                FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_series_library ON series(library_id);
+
+            CREATE TABLE IF NOT EXISTS books (
+                id TEXT PRIMARY KEY,
+                series_id TEXT NOT NULL,
+                library_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                url TEXT NOT NULL,
+                number INTEGER NOT NULL,
+                oneshot INTEGER NOT NULL DEFAULT 0,
+                deleted INTEGER NOT NULL DEFAULT 0,
+                size_bytes INTEGER NOT NULL,
+                file_hash TEXT NOT NULL DEFAULT '',
+                created TEXT NOT NULL,
+                last_modified TEXT NOT NULL,
+                file_last_modified TEXT NOT NULL,
+                media_json TEXT NOT NULL,
+                pages_json TEXT NOT NULL,
+                metadata_json TEXT NOT NULL,
+                FOREIGN KEY (series_id) REFERENCES series(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_books_series ON books(series_id);
+            CREATE INDEX IF NOT EXISTS idx_books_library ON books(library_id);
+
+            CREATE TABLE IF NOT EXISTS read_progress (
+                book_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                page INTEGER NOT NULL,
+                completed INTEGER NOT NULL,
+                read_date TEXT NOT NULL,
+                created TEXT NOT NULL,
+                last_modified TEXT NOT NULL,
+                device_id TEXT NOT NULL DEFAULT 'jellyfin-web',
+                device_name TEXT NOT NULL DEFAULT 'Jellyfin Web',
+                PRIMARY KEY (book_id, user_id),
+                FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_rp_user ON read_progress(user_id);
+
+            CREATE TABLE IF NOT EXISTS collections (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                ordered INTEGER NOT NULL DEFAULT 0,
+                created_date TEXT NOT NULL,
+                last_modified_date TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS collection_series (
+                collection_id TEXT NOT NULL,
+                series_id TEXT NOT NULL,
+                number INTEGER NOT NULL,
+                PRIMARY KEY (collection_id, series_id),
+                FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE,
+                FOREIGN KEY (series_id) REFERENCES series(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS readlists (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                summary TEXT NOT NULL DEFAULT '',
+                ordered INTEGER NOT NULL DEFAULT 1,
+                created_date TEXT NOT NULL,
+                last_modified_date TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS readlist_books (
+                readlist_id TEXT NOT NULL,
+                book_id TEXT NOT NULL,
+                number INTEGER NOT NULL,
+                PRIMARY KEY (readlist_id, book_id),
+                FOREIGN KEY (readlist_id) REFERENCES readlists(id) ON DELETE CASCADE,
+                FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS thumbnails (
+                id TEXT PRIMARY KEY,
+                owner_type TEXT NOT NULL,
+                owner_id TEXT NOT NULL,
+                type TEXT NOT NULL,
+                selected INTEGER NOT NULL DEFAULT 0,
+                media_type TEXT NOT NULL,
+                width INTEGER NOT NULL,
+                height INTEGER NOT NULL,
+                file_size INTEGER NOT NULL,
+                file_path TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_thumb_owner ON thumbnails(owner_type, owner_id);
+
+            CREATE TABLE IF NOT EXISTS client_settings (
+                scope TEXT NOT NULL,
+                key TEXT NOT NULL,
+                value TEXT NOT NULL,
+                allow_unauthorized INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (scope, key)
+            );
+            """;
+        cmd.ExecuteNonQuery();
+    }
+
+    private static string ToIso(DateTime dt) => dt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
+    private static DateTime FromIso(string s) =>
+        DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var dt)
+            ? dt
+            : DateTime.UtcNow;
+
+    // ─── Libraries ──────────────────────────────────────────────────────────
+
+    public void SyncLibraries(IReadOnlyList<(string Id, string Name, List<string> Roots)> libraries)
+    {
+        using var conn = OpenConnection();
+        using var tx = conn.BeginTransaction();
+
+        var existingIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var readCmd = conn.CreateCommand())
+        {
+            readCmd.Transaction = tx;
+            readCmd.CommandText = "SELECT id FROM libraries";
+            using var reader = readCmd.ExecuteReader();
+            while (reader.Read()) existingIds.Add(reader.GetString(0));
+        }
+
+        var incomingIds = libraries.Select(l => l.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var removedId in existingIds.Where(id => !incomingIds.Contains(id)))
+        {
+            using var delCmd = conn.CreateCommand();
+            delCmd.Transaction = tx;
+            delCmd.CommandText = "DELETE FROM libraries WHERE id = $id";
+            delCmd.Parameters.AddWithValue("$id", removedId);
+            delCmd.ExecuteNonQuery();
+        }
+
+        foreach (var lib in libraries)
+        {
+            var primaryRoot = lib.Roots.FirstOrDefault() ?? string.Empty;
+            var unavailable = lib.Roots.Count == 0 || lib.Roots.All(r => !Directory.Exists(r));
+            using var upCmd = conn.CreateCommand();
+            upCmd.Transaction = tx;
+            upCmd.CommandText = """
+                INSERT INTO libraries (id, name, root, roots_json, unavailable)
+                VALUES ($id, $name, $root, $rootsJson, $unavailable)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    root = excluded.root,
+                    roots_json = excluded.roots_json,
+                    unavailable = excluded.unavailable
+                """;
+            upCmd.Parameters.AddWithValue("$id", lib.Id);
+            upCmd.Parameters.AddWithValue("$name", lib.Name);
+            upCmd.Parameters.AddWithValue("$root", primaryRoot);
+            upCmd.Parameters.AddWithValue("$rootsJson", JsonSerializer.Serialize(lib.Roots, JsonOptions));
+            upCmd.Parameters.AddWithValue("$unavailable", unavailable ? 1 : 0);
+            upCmd.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+    }
+
+    public List<(LibraryDto Dto, List<string> Roots)> GetLibraries()
+    {
+        var result = new List<(LibraryDto, List<string>)>();
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id, name, root, roots_json, unavailable FROM libraries ORDER BY name COLLATE NOCASE";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var roots = JsonSerializer.Deserialize<List<string>>(reader.GetString(3), JsonOptions) ?? new List<string>();
+            var dto = new LibraryDto
+            {
+                Id = reader.GetString(0),
+                Name = reader.GetString(1),
+                Root = reader.GetString(2),
+                Unavailable = reader.GetInt32(4) != 0,
+            };
+            result.Add((dto, roots));
+        }
+
+        return result;
+    }
+
+    public (LibraryDto Dto, List<string> Roots)? GetLibraryById(string id)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id, name, root, roots_json, unavailable FROM libraries WHERE id = $id";
+        cmd.Parameters.AddWithValue("$id", id);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+
+        var roots = JsonSerializer.Deserialize<List<string>>(reader.GetString(3), JsonOptions) ?? new List<string>();
+        var dto = new LibraryDto
+        {
+            Id = reader.GetString(0),
+            Name = reader.GetString(1),
+            Root = reader.GetString(2),
+            Unavailable = reader.GetInt32(4) != 0,
+        };
+        return (dto, roots);
+    }
+
+    // ─── Series ─────────────────────────────────────────────────────────────
+
+    public KomgaSeriesRow? GetSeriesRow(string seriesId)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, library_id, name, url, oneshot, deleted, created, last_modified, file_last_modified, metadata_json
+            FROM series WHERE id = $id
+            """;
+        cmd.Parameters.AddWithValue("$id", seriesId);
+        using var reader = cmd.ExecuteReader();
+        return reader.Read() ? ReadSeriesRow(reader) : null;
+    }
+
+    public List<KomgaSeriesRow> GetAllSeriesRows(IEnumerable<string>? allowedLibraryIds = null)
+    {
+        var list = new List<KomgaSeriesRow>();
+        var allowedSet = allowedLibraryIds?.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, library_id, name, url, oneshot, deleted, created, last_modified, file_last_modified, metadata_json
+            FROM series
+            """;
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var row = ReadSeriesRow(reader);
+            if (allowedSet is null || allowedSet.Contains(row.LibraryId))
+            {
+                list.Add(row);
+            }
+        }
+        return list;
+    }
+
+    public void UpsertSeries(KomgaSeriesRow row)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO series (id, library_id, name, url, oneshot, deleted, created, last_modified, file_last_modified, metadata_json)
+            VALUES ($id, $library_id, $name, $url, $oneshot, $deleted, $created, $last_modified, $file_last_modified, $metadata_json)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                url = excluded.url,
+                oneshot = excluded.oneshot,
+                deleted = excluded.deleted,
+                last_modified = excluded.last_modified,
+                file_last_modified = excluded.file_last_modified,
+                metadata_json = excluded.metadata_json
+            """;
+        cmd.Parameters.AddWithValue("$id", row.Id);
+        cmd.Parameters.AddWithValue("$library_id", row.LibraryId);
+        cmd.Parameters.AddWithValue("$name", row.Name);
+        cmd.Parameters.AddWithValue("$url", row.Url);
+        cmd.Parameters.AddWithValue("$oneshot", row.Oneshot ? 1 : 0);
+        cmd.Parameters.AddWithValue("$deleted", row.Deleted ? 1 : 0);
+        cmd.Parameters.AddWithValue("$created", ToIso(row.Created));
+        cmd.Parameters.AddWithValue("$last_modified", ToIso(row.LastModified));
+        cmd.Parameters.AddWithValue("$file_last_modified", ToIso(row.FileLastModified));
+        cmd.Parameters.AddWithValue("$metadata_json", JsonSerializer.Serialize(row.Metadata, JsonOptions));
+        cmd.ExecuteNonQuery();
+    }
+
+    public void DeleteMissingSeriesForLibrary(string libraryId, HashSet<string> activeSeriesIds)
+    {
+        using var conn = OpenConnection();
+        var existing = new List<string>();
+        using (var sel = conn.CreateCommand())
+        {
+            sel.CommandText = "SELECT id FROM series WHERE library_id = $lib";
+            sel.Parameters.AddWithValue("$lib", libraryId);
+            using var r = sel.ExecuteReader();
+            while (r.Read()) existing.Add(r.GetString(0));
+        }
+
+        foreach (var id in existing.Where(x => !activeSeriesIds.Contains(x)))
+        {
+            DeleteThumbnailsForOwner("SERIES", id);
+            using var del = conn.CreateCommand();
+            del.CommandText = "DELETE FROM series WHERE id = $id";
+            del.Parameters.AddWithValue("$id", id);
+            del.ExecuteNonQuery();
+        }
+    }
+
+    // ─── Books ──────────────────────────────────────────────────────────────
+
+    public KomgaBookRow? GetBookRow(string bookId)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, series_id, library_id, name, url, number, oneshot, deleted, size_bytes, file_hash, created, last_modified, file_last_modified, media_json, pages_json, metadata_json
+            FROM books WHERE id = $id
+            """;
+        cmd.Parameters.AddWithValue("$id", bookId);
+        using var reader = cmd.ExecuteReader();
+        return reader.Read() ? ReadBookRow(reader) : null;
+    }
+
+    public List<KomgaBookRow> GetAllBookRows(IEnumerable<string>? allowedLibraryIds = null)
+    {
+        var list = new List<KomgaBookRow>();
+        var allowedSet = allowedLibraryIds?.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, series_id, library_id, name, url, number, oneshot, deleted, size_bytes, file_hash, created, last_modified, file_last_modified, media_json, pages_json, metadata_json
+            FROM books
+            """;
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var row = ReadBookRow(reader);
+            if (allowedSet is null || allowedSet.Contains(row.LibraryId))
+            {
+                list.Add(row);
+            }
+        }
+        return list;
+    }
+
+    public List<KomgaBookRow> GetBooksBySeries(string seriesId)
+    {
+        var list = new List<KomgaBookRow>();
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, series_id, library_id, name, url, number, oneshot, deleted, size_bytes, file_hash, created, last_modified, file_last_modified, media_json, pages_json, metadata_json
+            FROM books WHERE series_id = $sid ORDER BY number ASC
+            """;
+        cmd.Parameters.AddWithValue("$sid", seriesId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) list.Add(ReadBookRow(reader));
+        return list;
+    }
+
+    public void UpsertBook(KomgaBookRow row)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO books (id, series_id, library_id, name, url, number, oneshot, deleted, size_bytes, file_hash, created, last_modified, file_last_modified, media_json, pages_json, metadata_json)
+            VALUES ($id, $series_id, $library_id, $name, $url, $number, $oneshot, $deleted, $size_bytes, $file_hash, $created, $last_modified, $file_last_modified, $media_json, $pages_json, $metadata_json)
+            ON CONFLICT(id) DO UPDATE SET
+                series_id = excluded.series_id,
+                name = excluded.name,
+                url = excluded.url,
+                number = excluded.number,
+                oneshot = excluded.oneshot,
+                deleted = excluded.deleted,
+                size_bytes = excluded.size_bytes,
+                file_hash = excluded.file_hash,
+                last_modified = excluded.last_modified,
+                file_last_modified = excluded.file_last_modified,
+                media_json = excluded.media_json,
+                pages_json = excluded.pages_json,
+                metadata_json = excluded.metadata_json
+            """;
+        cmd.Parameters.AddWithValue("$id", row.Id);
+        cmd.Parameters.AddWithValue("$series_id", row.SeriesId);
+        cmd.Parameters.AddWithValue("$library_id", row.LibraryId);
+        cmd.Parameters.AddWithValue("$name", row.Name);
+        cmd.Parameters.AddWithValue("$url", row.Url);
+        cmd.Parameters.AddWithValue("$number", row.Number);
+        cmd.Parameters.AddWithValue("$oneshot", row.Oneshot ? 1 : 0);
+        cmd.Parameters.AddWithValue("$deleted", row.Deleted ? 1 : 0);
+        cmd.Parameters.AddWithValue("$size_bytes", row.SizeBytes);
+        cmd.Parameters.AddWithValue("$file_hash", row.FileHash);
+        cmd.Parameters.AddWithValue("$created", ToIso(row.Created));
+        cmd.Parameters.AddWithValue("$last_modified", ToIso(row.LastModified));
+        cmd.Parameters.AddWithValue("$file_last_modified", ToIso(row.FileLastModified));
+        cmd.Parameters.AddWithValue("$media_json", JsonSerializer.Serialize(row.Media, JsonOptions));
+        cmd.Parameters.AddWithValue("$pages_json", JsonSerializer.Serialize(row.Pages, JsonOptions));
+        cmd.Parameters.AddWithValue("$metadata_json", JsonSerializer.Serialize(row.Metadata, JsonOptions));
+        cmd.ExecuteNonQuery();
+    }
+
+    public void DeleteMissingBooksForLibrary(string libraryId, HashSet<string> activeBookIds)
+    {
+        using var conn = OpenConnection();
+        var existing = new List<string>();
+        using (var sel = conn.CreateCommand())
+        {
+            sel.CommandText = "SELECT id FROM books WHERE library_id = $lib";
+            sel.Parameters.AddWithValue("$lib", libraryId);
+            using var r = sel.ExecuteReader();
+            while (r.Read()) existing.Add(r.GetString(0));
+        }
+
+        foreach (var id in existing.Where(x => !activeBookIds.Contains(x)))
+        {
+            DeleteThumbnailsForOwner("BOOK", id);
+            using var del = conn.CreateCommand();
+            del.CommandText = "DELETE FROM books WHERE id = $id";
+            del.Parameters.AddWithValue("$id", id);
+            del.ExecuteNonQuery();
+        }
+    }
+
+    // ─── Read Progress ──────────────────────────────────────────────────────
+
+    public Dictionary<string, ReadProgressDto> GetReadProgressByUser(string userId)
+    {
+        var dict = new Dictionary<string, ReadProgressDto>(StringComparer.OrdinalIgnoreCase);
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT book_id, page, completed, read_date, created, last_modified, device_id, device_name
+            FROM read_progress WHERE user_id = $uid
+            """;
+        cmd.Parameters.AddWithValue("$uid", userId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            dict[reader.GetString(0)] = new ReadProgressDto
+            {
+                Page = reader.GetInt32(1),
+                Completed = reader.GetInt32(2) != 0,
+                ReadDate = FromIso(reader.GetString(3)),
+                Created = FromIso(reader.GetString(4)),
+                LastModified = FromIso(reader.GetString(5)),
+                DeviceId = reader.GetString(6),
+                DeviceName = reader.GetString(7),
+            };
+        }
+        return dict;
+    }
+
+    public ReadProgressDto? GetReadProgress(string bookId, string userId)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT page, completed, read_date, created, last_modified, device_id, device_name
+            FROM read_progress WHERE book_id = $bid AND user_id = $uid
+            """;
+        cmd.Parameters.AddWithValue("$bid", bookId);
+        cmd.Parameters.AddWithValue("$uid", userId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+
+        return new ReadProgressDto
+        {
+            Page = reader.GetInt32(0),
+            Completed = reader.GetInt32(1) != 0,
+            ReadDate = FromIso(reader.GetString(2)),
+            Created = FromIso(reader.GetString(3)),
+            LastModified = FromIso(reader.GetString(4)),
+            DeviceId = reader.GetString(5),
+            DeviceName = reader.GetString(6),
+        };
+    }
+
+    public ReadProgressDto UpsertReadProgress(string bookId, string userId, int page, bool completed)
+    {
+        var now = DateTime.UtcNow;
+        var existing = GetReadProgress(bookId, userId);
+        var created = existing?.Created ?? now;
+
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO read_progress (book_id, user_id, page, completed, read_date, created, last_modified, device_id, device_name)
+            VALUES ($bid, $uid, $page, $completed, $read_date, $created, $last_modified, 'jellyfin-web', 'Jellyfin Web')
+            ON CONFLICT(book_id, user_id) DO UPDATE SET
+                page = excluded.page,
+                completed = excluded.completed,
+                read_date = excluded.read_date,
+                last_modified = excluded.last_modified
+            """;
+        cmd.Parameters.AddWithValue("$bid", bookId);
+        cmd.Parameters.AddWithValue("$uid", userId);
+        cmd.Parameters.AddWithValue("$page", page);
+        cmd.Parameters.AddWithValue("$completed", completed ? 1 : 0);
+        cmd.Parameters.AddWithValue("$read_date", ToIso(now));
+        cmd.Parameters.AddWithValue("$created", ToIso(created));
+        cmd.Parameters.AddWithValue("$last_modified", ToIso(now));
+        cmd.ExecuteNonQuery();
+
+        return new ReadProgressDto
+        {
+            Page = page,
+            Completed = completed,
+            ReadDate = now,
+            Created = created,
+            LastModified = now,
+            DeviceId = "jellyfin-web",
+            DeviceName = "Jellyfin Web",
+        };
+    }
+
+    public void DeleteReadProgress(string bookId, string userId)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM read_progress WHERE book_id = $bid AND user_id = $uid";
+        cmd.Parameters.AddWithValue("$bid", bookId);
+        cmd.Parameters.AddWithValue("$uid", userId);
+        cmd.ExecuteNonQuery();
+    }
+
+    // ─── Collections ────────────────────────────────────────────────────────
+
+    public List<CollectionDto> GetCollections()
+    {
+        var list = new List<CollectionDto>();
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id, name, ordered, created_date, last_modified_date FROM collections ORDER BY name COLLATE NOCASE";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            list.Add(new CollectionDto
+            {
+                Id = reader.GetString(0),
+                Name = reader.GetString(1),
+                Ordered = reader.GetInt32(2) != 0,
+                CreatedDate = FromIso(reader.GetString(3)),
+                LastModifiedDate = FromIso(reader.GetString(4)),
+                SeriesIds = new List<string>(),
+                Filtered = false,
+            });
+        }
+
+        foreach (var col in list)
+        {
+            col.SeriesIds = GetCollectionSeriesIds(conn, col.Id);
+        }
+
+        return list;
+    }
+
+    public CollectionDto? GetCollectionById(string id)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id, name, ordered, created_date, last_modified_date FROM collections WHERE id = $id";
+        cmd.Parameters.AddWithValue("$id", id);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+
+        var dto = new CollectionDto
+        {
+            Id = reader.GetString(0),
+            Name = reader.GetString(1),
+            Ordered = reader.GetInt32(2) != 0,
+            CreatedDate = FromIso(reader.GetString(3)),
+            LastModifiedDate = FromIso(reader.GetString(4)),
+        };
+        reader.Close();
+        dto.SeriesIds = GetCollectionSeriesIds(conn, dto.Id);
+        return dto;
+    }
+
+    private static List<string> GetCollectionSeriesIds(SqliteConnection conn, string collectionId)
+    {
+        var ids = new List<string>();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT series_id FROM collection_series WHERE collection_id = $cid ORDER BY number ASC";
+        cmd.Parameters.AddWithValue("$cid", collectionId);
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) ids.Add(r.GetString(0));
+        return ids;
+    }
+
+    public CollectionDto CreateCollection(CollectionCreationDto dto)
+    {
+        var id = Guid.NewGuid().ToString("N")[..16];
+        var now = DateTime.UtcNow;
+
+        using var conn = OpenConnection();
+        using var tx = conn.BeginTransaction();
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO collections (id, name, ordered, created_date, last_modified_date)
+                VALUES ($id, $name, $ordered, $created, $modified)
+                """;
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$name", dto.Name.Trim());
+            cmd.Parameters.AddWithValue("$ordered", dto.Ordered ? 1 : 0);
+            cmd.Parameters.AddWithValue("$created", ToIso(now));
+            cmd.Parameters.AddWithValue("$modified", ToIso(now));
+            cmd.ExecuteNonQuery();
+        }
+
+        ReplaceCollectionSeries(conn, tx, id, dto.SeriesIds);
+        tx.Commit();
+
+        return GetCollectionById(id)!;
+    }
+
+    public CollectionDto? UpdateCollection(string id, CollectionUpdateDto dto)
+    {
+        var existing = GetCollectionById(id);
+        if (existing is null) return null;
+
+        var now = DateTime.UtcNow;
+        using var conn = OpenConnection();
+        using var tx = conn.BeginTransaction();
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE collections SET name = $name, ordered = $ordered, last_modified_date = $modified
+                WHERE id = $id
+                """;
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$name", (dto.Name ?? existing.Name).Trim());
+            cmd.Parameters.AddWithValue("$ordered", (dto.Ordered ?? existing.Ordered) ? 1 : 0);
+            cmd.Parameters.AddWithValue("$modified", ToIso(now));
+            cmd.ExecuteNonQuery();
+        }
+
+        if (dto.SeriesIds is not null)
+        {
+            ReplaceCollectionSeries(conn, tx, id, dto.SeriesIds);
+        }
+
+        tx.Commit();
+        return GetCollectionById(id);
+    }
+
+    public bool DeleteCollection(string id)
+    {
+        DeleteThumbnailsForOwner("COLLECTION", id);
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM collections WHERE id = $id";
+        cmd.Parameters.AddWithValue("$id", id);
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
+    private static void ReplaceCollectionSeries(SqliteConnection conn, SqliteTransaction tx, string collectionId, List<string> seriesIds)
+    {
+        using (var del = conn.CreateCommand())
+        {
+            del.Transaction = tx;
+            del.CommandText = "DELETE FROM collection_series WHERE collection_id = $cid";
+            del.Parameters.AddWithValue("$cid", collectionId);
+            del.ExecuteNonQuery();
+        }
+
+        var unique = seriesIds.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        for (var i = 0; i < unique.Count; i++)
+        {
+            using var ins = conn.CreateCommand();
+            ins.Transaction = tx;
+            ins.CommandText = """
+                INSERT OR IGNORE INTO collection_series (collection_id, series_id, number)
+                VALUES ($cid, $sid, $num)
+                """;
+            ins.Parameters.AddWithValue("$cid", collectionId);
+            ins.Parameters.AddWithValue("$sid", unique[i]);
+            ins.Parameters.AddWithValue("$num", i);
+            ins.ExecuteNonQuery();
+        }
+    }
+
+    // ─── ReadLists ──────────────────────────────────────────────────────────
+
+    public List<ReadListDto> GetReadLists()
+    {
+        var list = new List<ReadListDto>();
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id, name, summary, ordered, created_date, last_modified_date FROM readlists ORDER BY name COLLATE NOCASE";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            list.Add(new ReadListDto
+            {
+                Id = reader.GetString(0),
+                Name = reader.GetString(1),
+                Summary = reader.GetString(2),
+                Ordered = reader.GetInt32(3) != 0,
+                CreatedDate = FromIso(reader.GetString(4)),
+                LastModifiedDate = FromIso(reader.GetString(5)),
+                BookIds = new List<string>(),
+                Filtered = false,
+            });
+        }
+
+        foreach (var rl in list)
+        {
+            rl.BookIds = GetReadListBookIds(conn, rl.Id);
+        }
+
+        return list;
+    }
+
+    public ReadListDto? GetReadListById(string id)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id, name, summary, ordered, created_date, last_modified_date FROM readlists WHERE id = $id";
+        cmd.Parameters.AddWithValue("$id", id);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+
+        var dto = new ReadListDto
+        {
+            Id = reader.GetString(0),
+            Name = reader.GetString(1),
+            Summary = reader.GetString(2),
+            Ordered = reader.GetInt32(3) != 0,
+            CreatedDate = FromIso(reader.GetString(4)),
+            LastModifiedDate = FromIso(reader.GetString(5)),
+        };
+        reader.Close();
+        dto.BookIds = GetReadListBookIds(conn, dto.Id);
+        return dto;
+    }
+
+    private static List<string> GetReadListBookIds(SqliteConnection conn, string readListId)
+    {
+        var ids = new List<string>();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT book_id FROM readlist_books WHERE readlist_id = $rid ORDER BY number ASC";
+        cmd.Parameters.AddWithValue("$rid", readListId);
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) ids.Add(r.GetString(0));
+        return ids;
+    }
+
+    public ReadListDto CreateReadList(ReadListCreationDto dto)
+    {
+        var id = Guid.NewGuid().ToString("N")[..16];
+        var now = DateTime.UtcNow;
+
+        using var conn = OpenConnection();
+        using var tx = conn.BeginTransaction();
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO readlists (id, name, summary, ordered, created_date, last_modified_date)
+                VALUES ($id, $name, $summary, $ordered, $created, $modified)
+                """;
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$name", dto.Name.Trim());
+            cmd.Parameters.AddWithValue("$summary", dto.Summary ?? string.Empty);
+            cmd.Parameters.AddWithValue("$ordered", dto.Ordered ? 1 : 0);
+            cmd.Parameters.AddWithValue("$created", ToIso(now));
+            cmd.Parameters.AddWithValue("$modified", ToIso(now));
+            cmd.ExecuteNonQuery();
+        }
+
+        ReplaceReadListBooks(conn, tx, id, dto.BookIds);
+        tx.Commit();
+
+        return GetReadListById(id)!;
+    }
+
+    public ReadListDto? UpdateReadList(string id, ReadListUpdateDto dto)
+    {
+        var existing = GetReadListById(id);
+        if (existing is null) return null;
+
+        var now = DateTime.UtcNow;
+        using var conn = OpenConnection();
+        using var tx = conn.BeginTransaction();
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE readlists SET name = $name, summary = $summary, ordered = $ordered, last_modified_date = $modified
+                WHERE id = $id
+                """;
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$name", (dto.Name ?? existing.Name).Trim());
+            cmd.Parameters.AddWithValue("$summary", dto.Summary ?? existing.Summary);
+            cmd.Parameters.AddWithValue("$ordered", (dto.Ordered ?? existing.Ordered) ? 1 : 0);
+            cmd.Parameters.AddWithValue("$modified", ToIso(now));
+            cmd.ExecuteNonQuery();
+        }
+
+        if (dto.BookIds is not null)
+        {
+            ReplaceReadListBooks(conn, tx, id, dto.BookIds);
+        }
+
+        tx.Commit();
+        return GetReadListById(id);
+    }
+
+    public bool DeleteReadList(string id)
+    {
+        DeleteThumbnailsForOwner("READLIST", id);
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM readlists WHERE id = $id";
+        cmd.Parameters.AddWithValue("$id", id);
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
+    private static void ReplaceReadListBooks(SqliteConnection conn, SqliteTransaction tx, string readListId, List<string> bookIds)
+    {
+        using (var del = conn.CreateCommand())
+        {
+            del.Transaction = tx;
+            del.CommandText = "DELETE FROM readlist_books WHERE readlist_id = $rid";
+            del.Parameters.AddWithValue("$rid", readListId);
+            del.ExecuteNonQuery();
+        }
+
+        var unique = bookIds.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        for (var i = 0; i < unique.Count; i++)
+        {
+            using var ins = conn.CreateCommand();
+            ins.Transaction = tx;
+            ins.CommandText = """
+                INSERT OR IGNORE INTO readlist_books (readlist_id, book_id, number)
+                VALUES ($rid, $bid, $num)
+                """;
+            ins.Parameters.AddWithValue("$rid", readListId);
+            ins.Parameters.AddWithValue("$bid", unique[i]);
+            ins.Parameters.AddWithValue("$num", i);
+            ins.ExecuteNonQuery();
+        }
+    }
+
+    // ─── Thumbnails ─────────────────────────────────────────────────────────
+
+    public List<KomgaThumbnailRow> GetThumbnails(string ownerType, string ownerId)
+    {
+        var list = new List<KomgaThumbnailRow>();
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, owner_type, owner_id, type, selected, media_type, width, height, file_size, file_path
+            FROM thumbnails WHERE owner_type = $ot AND owner_id = $oid
+            """;
+        cmd.Parameters.AddWithValue("$ot", ownerType);
+        cmd.Parameters.AddWithValue("$oid", ownerId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) list.Add(ReadThumbnailRow(reader));
+        return list;
+    }
+
+    public KomgaThumbnailRow? GetThumbnailById(string id)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, owner_type, owner_id, type, selected, media_type, width, height, file_size, file_path
+            FROM thumbnails WHERE id = $id
+            """;
+        cmd.Parameters.AddWithValue("$id", id);
+        using var reader = cmd.ExecuteReader();
+        return reader.Read() ? ReadThumbnailRow(reader) : null;
+    }
+
+    public KomgaThumbnailRow? GetSelectedThumbnail(string ownerType, string ownerId)
+    {
+        var all = GetThumbnails(ownerType, ownerId);
+        return all.FirstOrDefault(t => t.Selected) ?? all.FirstOrDefault();
+    }
+
+    public KomgaThumbnailRow SaveThumbnail(
+        string ownerType,
+        string ownerId,
+        string type,
+        bool selected,
+        string mediaType,
+        int width,
+        int height,
+        byte[] bytes,
+        string? fixedId = null)
+    {
+        var id = fixedId ?? Guid.NewGuid().ToString("N")[..16];
+        var ext = mediaType.Contains("png", StringComparison.OrdinalIgnoreCase) ? ".png"
+            : mediaType.Contains("webp", StringComparison.OrdinalIgnoreCase) ? ".webp"
+            : ".jpg";
+        var fileName = $"{ownerType.ToLowerInvariant()}_{ownerId}_{id}{ext}";
+        var filePath = Path.Combine(ThumbnailsDirectory, fileName);
+        File.WriteAllBytes(filePath, bytes);
+
+        using var conn = OpenConnection();
+        using var tx = conn.BeginTransaction();
+
+        if (selected)
+        {
+            using var clearCmd = conn.CreateCommand();
+            clearCmd.Transaction = tx;
+            clearCmd.CommandText = "UPDATE thumbnails SET selected = 0 WHERE owner_type = $ot AND owner_id = $oid";
+            clearCmd.Parameters.AddWithValue("$ot", ownerType);
+            clearCmd.Parameters.AddWithValue("$oid", ownerId);
+            clearCmd.ExecuteNonQuery();
+        }
+
+        using var ins = conn.CreateCommand();
+        ins.Transaction = tx;
+        ins.CommandText = """
+            INSERT INTO thumbnails (id, owner_type, owner_id, type, selected, media_type, width, height, file_size, file_path)
+            VALUES ($id, $ot, $oid, $type, $sel, $mt, $w, $h, $fs, $fp)
+            ON CONFLICT(id) DO UPDATE SET
+                selected = excluded.selected,
+                media_type = excluded.media_type,
+                width = excluded.width,
+                height = excluded.height,
+                file_size = excluded.file_size,
+                file_path = excluded.file_path
+            """;
+        ins.Parameters.AddWithValue("$id", id);
+        ins.Parameters.AddWithValue("$ot", ownerType);
+        ins.Parameters.AddWithValue("$oid", ownerId);
+        ins.Parameters.AddWithValue("$type", type);
+        ins.Parameters.AddWithValue("$sel", selected ? 1 : 0);
+        ins.Parameters.AddWithValue("$mt", mediaType);
+        ins.Parameters.AddWithValue("$w", width);
+        ins.Parameters.AddWithValue("$h", height);
+        ins.Parameters.AddWithValue("$fs", bytes.Length);
+        ins.Parameters.AddWithValue("$fp", filePath);
+        ins.ExecuteNonQuery();
+
+        tx.Commit();
+
+        return new KomgaThumbnailRow
+        {
+            Id = id,
+            OwnerType = ownerType,
+            OwnerId = ownerId,
+            Type = type,
+            Selected = selected,
+            MediaType = mediaType,
+            Width = width,
+            Height = height,
+            FileSize = bytes.Length,
+            FilePath = filePath,
+        };
+    }
+
+    public bool SelectThumbnail(string ownerType, string ownerId, string thumbnailId)
+    {
+        using var conn = OpenConnection();
+        using var tx = conn.BeginTransaction();
+
+        using (var clear = conn.CreateCommand())
+        {
+            clear.Transaction = tx;
+            clear.CommandText = "UPDATE thumbnails SET selected = 0 WHERE owner_type = $ot AND owner_id = $oid";
+            clear.Parameters.AddWithValue("$ot", ownerType);
+            clear.Parameters.AddWithValue("$oid", ownerId);
+            clear.ExecuteNonQuery();
+        }
+
+        int updated;
+        using (var sel = conn.CreateCommand())
+        {
+            sel.Transaction = tx;
+            sel.CommandText = "UPDATE thumbnails SET selected = 1 WHERE id = $id AND owner_type = $ot AND owner_id = $oid";
+            sel.Parameters.AddWithValue("$id", thumbnailId);
+            sel.Parameters.AddWithValue("$ot", ownerType);
+            sel.Parameters.AddWithValue("$oid", ownerId);
+            updated = sel.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+        return updated > 0;
+    }
+
+    public bool DeleteThumbnail(string ownerType, string ownerId, string thumbnailId)
+    {
+        var thumb = GetThumbnailById(thumbnailId);
+        if (thumb is null || thumb.OwnerType != ownerType || thumb.OwnerId != ownerId) return false;
+
+        try
+        {
+            if (File.Exists(thumb.FilePath)) File.Delete(thumb.FilePath);
+        }
+        catch { }
+
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM thumbnails WHERE id = $id";
+        cmd.Parameters.AddWithValue("$id", thumbnailId);
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
+    public void DeleteThumbnailsForOwner(string ownerType, string ownerId)
+    {
+        var thumbs = GetThumbnails(ownerType, ownerId);
+        foreach (var t in thumbs)
+        {
+            try
+            {
+                if (File.Exists(t.FilePath)) File.Delete(t.FilePath);
+            }
+            catch { }
+        }
+
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM thumbnails WHERE owner_type = $ot AND owner_id = $oid";
+        cmd.Parameters.AddWithValue("$ot", ownerType);
+        cmd.Parameters.AddWithValue("$oid", ownerId);
+        cmd.ExecuteNonQuery();
+    }
+
+    // ─── Client Settings ────────────────────────────────────────────────────
+
+    public Dictionary<string, ClientSettingDto> GetClientSettings(string scope)
+    {
+        var dict = new Dictionary<string, ClientSettingDto>();
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT key, value, allow_unauthorized FROM client_settings WHERE scope = $scope";
+        cmd.Parameters.AddWithValue("$scope", scope);
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            dict[r.GetString(0)] = new ClientSettingDto
+            {
+                Value = r.GetString(1),
+                AllowUnauthorized = scope == "GLOBAL" ? r.GetInt32(2) != 0 : null,
+            };
+        }
+        return dict;
+    }
+
+    public void SaveClientSettings(string scope, Dictionary<string, (string Value, bool AllowUnauthorized)> entries)
+    {
+        using var conn = OpenConnection();
+        using var tx = conn.BeginTransaction();
+        foreach (var (key, val) in entries)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO client_settings (scope, key, value, allow_unauthorized)
+                VALUES ($scope, $key, $value, $allow)
+                ON CONFLICT(scope, key) DO UPDATE SET
+                    value = excluded.value,
+                    allow_unauthorized = excluded.allow_unauthorized
+                """;
+            cmd.Parameters.AddWithValue("$scope", scope);
+            cmd.Parameters.AddWithValue("$key", key);
+            cmd.Parameters.AddWithValue("$value", val.Value);
+            cmd.Parameters.AddWithValue("$allow", val.AllowUnauthorized ? 1 : 0);
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
+    // ─── Counts ─────────────────────────────────────────────────────────────
+
+    public (int Libraries, int Series, int Books) GetCounts()
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT (SELECT COUNT(*) FROM libraries), (SELECT COUNT(*) FROM series), (SELECT COUNT(*) FROM books)";
+        using var r = cmd.ExecuteReader();
+        return r.Read() ? (r.GetInt32(0), r.GetInt32(1), r.GetInt32(2)) : (0, 0, 0);
+    }
+
+    // ─── Row Readers ────────────────────────────────────────────────────────
+
+    private static KomgaSeriesRow ReadSeriesRow(SqliteDataReader r)
+    {
+        return new KomgaSeriesRow
+        {
+            Id = r.GetString(0),
+            LibraryId = r.GetString(1),
+            Name = r.GetString(2),
+            Url = r.GetString(3),
+            Oneshot = r.GetInt32(4) != 0,
+            Deleted = r.GetInt32(5) != 0,
+            Created = FromIso(r.GetString(6)),
+            LastModified = FromIso(r.GetString(7)),
+            FileLastModified = FromIso(r.GetString(8)),
+            Metadata = JsonSerializer.Deserialize<SeriesMetadataDto>(r.GetString(9), JsonOptions) ?? new SeriesMetadataDto(),
+        };
+    }
+
+    private static KomgaBookRow ReadBookRow(SqliteDataReader r)
+    {
+        return new KomgaBookRow
+        {
+            Id = r.GetString(0),
+            SeriesId = r.GetString(1),
+            LibraryId = r.GetString(2),
+            Name = r.GetString(3),
+            Url = r.GetString(4),
+            Number = r.GetInt32(5),
+            Oneshot = r.GetInt32(6) != 0,
+            Deleted = r.GetInt32(7) != 0,
+            SizeBytes = r.GetInt64(8),
+            FileHash = r.GetString(9),
+            Created = FromIso(r.GetString(10)),
+            LastModified = FromIso(r.GetString(11)),
+            FileLastModified = FromIso(r.GetString(12)),
+            Media = JsonSerializer.Deserialize<MediaDto>(r.GetString(13), JsonOptions) ?? new MediaDto(),
+            Pages = JsonSerializer.Deserialize<List<PageDto>>(r.GetString(14), JsonOptions) ?? new List<PageDto>(),
+            Metadata = JsonSerializer.Deserialize<BookMetadataDto>(r.GetString(15), JsonOptions) ?? new BookMetadataDto(),
+        };
+    }
+
+    private static KomgaThumbnailRow ReadThumbnailRow(SqliteDataReader r)
+    {
+        return new KomgaThumbnailRow
+        {
+            Id = r.GetString(0),
+            OwnerType = r.GetString(1),
+            OwnerId = r.GetString(2),
+            Type = r.GetString(3),
+            Selected = r.GetInt32(4) != 0,
+            MediaType = r.GetString(5),
+            Width = r.GetInt32(6),
+            Height = r.GetInt32(7),
+            FileSize = r.GetInt64(8),
+            FilePath = r.GetString(9),
+        };
+    }
+}

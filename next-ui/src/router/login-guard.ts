@@ -2,11 +2,12 @@ import type { Router } from 'vue-router'
 import { currentUserQuery } from '@/colada/users'
 import { useQueryCache } from '@pinia/colada'
 import { isApiErrorWithCause } from '@/api/komga-client'
+import { redirectToJellyfinLogin } from '@/api/jellyfin'
 
 /**
  * Check if the user is authenticated before navigating to any page.
  * The authentication is cached by Pinia Colada.
- * Redirect to the startup page if not authenticated.
+ * Redirect to Jellyfin login if not authenticated.
  */
 export function useLoginGuard(router: Router) {
   router.beforeEach(async (to) => {
@@ -19,15 +20,14 @@ export function useLoginGuard(router: Router) {
         const isAuthenticated = !!state.data
 
         if (!isAuthenticated) {
-          const query = Object.assign(
-            {},
-            to.query,
-            to.fullPath !== '/' ? { redirect: to.fullPath } : {},
-          )
-          return { name: '/startup', query: query }
+          redirectToJellyfinLogin()
+          return false
         }
       } catch (e) {
-        if (isApiErrorWithCause(e) && e.cause.status === 401) return { name: '/login' }
+        if (isApiErrorWithCause(e) && e.cause.status === 401) {
+          redirectToJellyfinLogin()
+          return false
+        }
         return { name: '/error' }
       }
     }

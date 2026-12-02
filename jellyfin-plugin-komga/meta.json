@@ -1,0 +1,10 @@
+{
+  "category": "General",
+  "description": "原生 C# 漫画/杂志管理与在线阅读插件（复用 Jellyfin 账号、权限与 Books 媒体库，内置 Komga Next-UI 与原生阅读器）。",
+  "guid": "8f4a7e3b-5c2d-4e9a-9f1b-6d2c3a4e5f01",
+  "name": "Komga",
+  "overview": "在 Jellyfin 内提供完整的 Komga 风格漫画书架、阅读列表、合集与在线阅读器",
+  "owner": "komga-jellyfin",
+  "targetAbi": "12.0.0.0",
+  "version": "1.0.0.0"
+}
