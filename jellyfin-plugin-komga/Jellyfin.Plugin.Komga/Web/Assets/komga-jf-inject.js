@@ -3,23 +3,32 @@
   window.__komgaJfInjected = true;
 
   var NAV_ID = 'komga-jf-nav-item';
+  var HEADER_BTN_ID = 'komga-jf-header-btn';
+  var DRAWER_ITEM_ID = 'komga-jf-modern-drawer-item';
   var CONTAINER_ID = 'komga-jf-frame-container';
   var HASH_ROUTE = '#/komga';
   var label = '漫画 / Komga';
 
-  // Fetch configured label optionally
   try {
     fetch('/komga/api/plugin/sidebar-meta')
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
         if (data && data.label) {
           label = data.label;
-          var textEl = document.querySelector('#' + NAV_ID + ' .navMenuOptionText');
-          if (textEl) textEl.textContent = label;
+          updateLabels();
         }
       })
       .catch(function () {});
   } catch (e) {}
+
+  function updateLabels() {
+    var legacyText = document.querySelector('#' + NAV_ID + ' .navMenuOptionText');
+    if (legacyText) legacyText.textContent = label;
+    var headerText = document.querySelector('#' + HEADER_BTN_ID + ' .komga-jf-btn-label');
+    if (headerText) headerText.textContent = label;
+    var drawerText = document.querySelector('#' + DRAWER_ITEM_ID + ' .MuiListItemText-primary');
+    if (drawerText) drawerText.textContent = label;
+  }
 
   function isLoggedIn() {
     try {
@@ -34,6 +43,10 @@
     }
   }
 
+  function isKomgaHash() {
+    return window.location.hash === HASH_ROUTE || window.location.hash.indexOf('#/komga?') === 0;
+  }
+
   function closeKomgaFrame() {
     var container = document.getElementById(CONTAINER_ID);
     if (container) {
@@ -41,15 +54,17 @@
     }
     var nav = document.getElementById(NAV_ID);
     if (nav) nav.classList.remove('navMenuOption-selected');
+    var hdr = document.getElementById(HEADER_BTN_ID);
+    if (hdr) hdr.style.backgroundColor = '';
   }
 
   function openKomgaFrame(updateHash) {
     if (!isLoggedIn()) {
-      window.location.hash = '#/login.html';
+      window.location.href = '/web/';
       return;
     }
 
-    if (updateHash && window.location.hash !== HASH_ROUTE) {
+    if (updateHash && !isKomgaHash()) {
       try {
         history.pushState({ komga: true }, '', window.location.pathname + window.location.search + HASH_ROUTE);
       } catch (e) {
@@ -67,35 +82,35 @@
         'left: 0',
         'right: 0',
         'bottom: 0',
-        'z-index: 1090',
+        'z-index: 1500',
         'background: #121212',
         'display: flex',
         'flex-direction: column',
       ].join(';');
 
-      // Subtle floating return pill to jump back to Jellyfin home anytime
       var backBtn = document.createElement('button');
       backBtn.type = 'button';
       backBtn.textContent = '← 返回 Jellyfin';
       backBtn.title = '返回 Jellyfin 主界面';
       backBtn.style.cssText = [
         'position: fixed',
-        'bottom: 14px',
+        'bottom: 16px',
         'right: 16px',
-        'z-index: 1095',
-        'padding: 6px 12px',
+        'z-index: 1505',
+        'padding: 7px 14px',
         'border-radius: 999px',
-        'border: 1px solid rgba(255,255,255,0.2)',
-        'background: rgba(24,24,28,0.85)',
+        'border: 1px solid rgba(255,255,255,0.25)',
+        'background: rgba(24,24,28,0.88)',
         'color: #fff',
-        'font-size: 12px',
+        'font-size: 13px',
+        'font-weight: 500',
         'cursor: pointer',
         'backdrop-filter: blur(8px)',
-        'box-shadow: 0 2px 10px rgba(0,0,0,0.4)',
+        'box-shadow: 0 4px 12px rgba(0,0,0,0.45)',
       ].join(';');
       backBtn.addEventListener('click', function () {
         closeKomgaFrame();
-        if (window.location.hash === HASH_ROUTE) {
+        if (isKomgaHash()) {
           history.back();
         }
       });
@@ -115,25 +130,123 @@
 
     var nav = document.getElementById(NAV_ID);
     if (nav) nav.classList.add('navMenuOption-selected');
+    var hdr = document.getElementById(HEADER_BTN_ID);
+    if (hdr) hdr.style.backgroundColor = 'rgba(255,255,255,0.12)';
+  }
 
-    // Close Jellyfin mobile drawer if open
-    var drawer = document.querySelector('.mainDrawer.drawer-open');
-    if (drawer) {
-      var backdrop = document.querySelector('.mainDrawer-backdrop');
-      if (backdrop) backdrop.click();
+  function createBookSvg() {
+    return '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" style="flex-shrink:0">' +
+      '<path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/>' +
+      '</svg>';
+  }
+
+  // 1. Jellyfin 12 Modern Top AppBar injection (always visible on desktop & mobile)
+  function injectModernHeaderButton() {
+    if (!isLoggedIn()) {
+      var existing = document.getElementById(HEADER_BTN_ID);
+      if (existing) existing.remove();
+      return;
+    }
+    if (document.getElementById(HEADER_BTN_ID)) return;
+
+    var toolbar = document.querySelector('header.MuiAppBar-root .MuiToolbar-root');
+    if (!toolbar) return;
+
+    // Prefer inserting inside the right-hand actions container, or directly in toolbar before last child
+    var children = toolbar.children;
+    if (!children || children.length === 0) return;
+
+    var btn = document.createElement('button');
+    btn.id = HEADER_BTN_ID;
+    btn.type = 'button';
+    btn.title = label;
+    btn.style.cssText = [
+      'display: inline-flex',
+      'align-items: center',
+      'gap: 6px',
+      'padding: 6px 12px',
+      'margin-right: 6px',
+      'border: 1px solid rgba(255,255,255,0.18)',
+      'border-radius: 8px',
+      'background: rgba(255,255,255,0.06)',
+      'color: inherit',
+      'font: inherit',
+      'font-size: 0.875rem',
+      'font-weight: 500',
+      'cursor: pointer',
+      'white-space: nowrap',
+      'transition: background-color 0.15s ease',
+    ].join(';');
+    btn.innerHTML = createBookSvg() + '<span class="komga-jf-btn-label"></span>';
+    btn.querySelector('.komga-jf-btn-label').textContent = label;
+
+    btn.addEventListener('mouseenter', function () {
+      btn.style.backgroundColor = 'rgba(255,255,255,0.16)';
+    });
+    btn.addEventListener('mouseleave', function () {
+      btn.style.backgroundColor = isKomgaHash() ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.06)';
+    });
+    btn.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      openKomgaFrame(true);
+    });
+
+    // In BaseToolbar, the second-to-last child is the flexGrow:1 Box holding SyncPlay/Cast/Search
+    var actionBox = children.length >= 2 ? children[children.length - 2] : null;
+    if (actionBox && actionBox.tagName === 'DIV') {
+      actionBox.insertBefore(btn, actionBox.firstChild);
+    } else {
+      toolbar.insertBefore(btn, toolbar.lastElementChild);
     }
   }
 
-  function injectNavItem() {
+  // 2. Jellyfin 12 Modern Drawer (mobile / tablet / dashboard drawer)
+  function injectModernDrawerItem() {
+    if (!isLoggedIn()) return;
+    if (document.getElementById(DRAWER_ITEM_ID)) return;
+
+    var drawerPaper = document.querySelector('.MuiDrawer-paper');
+    if (!drawerPaper) return;
+    var lists = drawerPaper.querySelectorAll('ul.MuiList-root');
+    if (!lists || lists.length === 0) return;
+
+    var targetList = lists[0];
+    var li = document.createElement('li');
+    li.id = DRAWER_ITEM_ID;
+    li.className = 'MuiListItem-root MuiListItem-gutters';
+    li.style.padding = '0';
+
+    var a = document.createElement('a');
+    a.href = HASH_ROUTE;
+    a.className = 'MuiButtonBase-root MuiListItemButton-root MuiListItemButton-gutters';
+    a.style.cssText = 'display:flex;align-items:center;width:100%;padding:8px 16px;color:inherit;text-decoration:none;cursor:pointer;';
+    a.innerHTML =
+      '<div class="MuiListItemIcon-root" style="min-width:56px;display:inline-flex;color:inherit;">' + createBookSvg() + '</div>' +
+      '<div class="MuiListItemText-root"><span class="MuiTypography-root MuiListItemText-primary">' + label + '</span></div>';
+
+    a.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      openKomgaFrame(true);
+    });
+
+    li.appendChild(a);
+    targetList.appendChild(li);
+  }
+
+  // 3. Jellyfin Classic / Legacy Drawer (only when visible, never the hidden React stub)
+  function injectLegacyNavItem() {
     if (document.getElementById(NAV_ID)) return;
 
-    // Jellyfin Web drawer sections (supports 10.10 / 10.11 / 12.x)
-    var drawerContainer =
-      document.querySelector('.mainDrawer-scrollContainer .libraryMenuOptions') ||
-      document.querySelector('.mainDrawer-scrollContainer .drawerSection') ||
-      document.querySelector('.mainDrawer-scrollContainer') ||
-      document.querySelector('[data-testid="sidebar"] nav');
+    var legacyDrawer = document.querySelector('.mainDrawer:not(.hide)');
+    if (!legacyDrawer) return;
+    var style = window.getComputedStyle(legacyDrawer);
+    if (style.display === 'none') return;
 
+    var drawerContainer =
+      legacyDrawer.querySelector('.libraryMenuOptions') ||
+      legacyDrawer.querySelector('.mainDrawer-scrollContainer');
     if (!drawerContainer) return;
 
     var btn = document.createElement('a');
@@ -152,23 +265,17 @@
       openKomgaFrame(true);
     });
 
-    // When clicking any other Jellyfin nav item, close the Komga overlay
-    var parentDrawer = document.querySelector('.mainDrawer-scrollContainer');
-    if (parentDrawer && !parentDrawer.__komgaBound) {
-      parentDrawer.__komgaBound = true;
-      parentDrawer.addEventListener('click', function (ev) {
-        var target = ev.target && ev.target.closest ? ev.target.closest('a,button') : null;
-        if (target && target.id !== NAV_ID) {
-          closeKomgaFrame();
-        }
-      });
-    }
-
     drawerContainer.appendChild(btn);
   }
 
+  function injectAll() {
+    injectModernHeaderButton();
+    injectModernDrawerItem();
+    injectLegacyNavItem();
+  }
+
   function syncRouteState() {
-    if (window.location.hash === HASH_ROUTE) {
+    if (isKomgaHash()) {
       openKomgaFrame(false);
     } else {
       closeKomgaFrame();
@@ -179,11 +286,11 @@
   window.addEventListener('popstate', syncRouteState);
 
   var observer = new MutationObserver(function () {
-    injectNavItem();
+    injectAll();
   });
 
   function start() {
-    injectNavItem();
+    injectAll();
     syncRouteState();
     if (document.body) {
       observer.observe(document.body, { childList: true, subtree: true });

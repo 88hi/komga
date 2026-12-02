@@ -1,10 +1,14 @@
 {
+  "autoUpdate": false,
   "category": "General",
+  "changelog": "v1.0.0.0: 初始版本，内置 Komga Next-UI 与原生 Vue 3 漫画阅读器，支持 CBZ/CBR 扫描、Collections、ReadLists 及 Jellyfin 账号/权限/Books 媒体库复用。",
   "description": "原生 C# 漫画/杂志管理与在线阅读插件（复用 Jellyfin 账号、权限与 Books 媒体库，内置 Komga Next-UI 与原生阅读器）。",
   "guid": "8f4a7e3b-5c2d-4e9a-9f1b-6d2c3a4e5f01",
   "name": "Komga",
   "overview": "在 Jellyfin 内提供完整的 Komga 风格漫画书架、阅读列表、合集与在线阅读器",
   "owner": "komga-jellyfin",
+  "status": "Active",
   "targetAbi": "12.0.0.0",
+  "timestamp": "2026-12-02T00:00:00Z",
   "version": "1.0.0.0"
 }

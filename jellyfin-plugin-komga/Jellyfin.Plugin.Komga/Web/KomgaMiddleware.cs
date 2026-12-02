@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using MediaBrowser.Model.Updates;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.Logging;
@@ -12,6 +14,7 @@ public partial class KomgaMiddleware
     private const string UiResourcePrefix = "Jellyfin.Plugin.Komga.Web.Assets.ui.";
     private const string InjectJsResource = "Jellyfin.Plugin.Komga.Web.Assets.komga-jf-inject.js";
     private const string InjectScriptTag = "<script src=\"/komga/komga-jf-inject.js\" defer></script>";
+    private static readonly Guid KomgaPluginGuid = Guid.Parse("8f4a7e3b-5c2d-4e9a-9f1b-6d2c3a4e5f01");
 
     private readonly RequestDelegate _next;
     private readonly ILogger<KomgaMiddleware> _logger;
@@ -55,7 +58,7 @@ public partial class KomgaMiddleware
         {
             var label = Plugin.Instance?.Configuration.SidebarLabel ?? "漫画 / Komga";
             context.Response.ContentType = "application/json; charset=utf-8";
-            await context.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new { label })).ConfigureAwait(false);
+            await context.Response.WriteAsync(JsonSerializer.Serialize(new { label })).ConfigureAwait(false);
             return;
         }
 
@@ -103,6 +106,13 @@ public partial class KomgaMiddleware
             return;
         }
 
+        // Provide local PackageInfo fallback for Dashboard -> Plugins -> Komga so Jellyfin Web doesn't show "Error retrieving plugin details from repository"
+        if (IsKomgaPackageLookup(context, path))
+        {
+            await HandlePackageInfoFallbackAsync(context).ConfigureAwait(false);
+            return;
+        }
+
         // Inject Komga entry script into Jellyfin Web index.html
         if (Plugin.Instance?.Configuration.InjectSidebarEntry != false && IsJellyfinWebIndexRequest(path))
         {
@@ -111,6 +121,70 @@ public partial class KomgaMiddleware
         }
 
         await _next(context).ConfigureAwait(false);
+    }
+
+    private static bool IsKomgaPackageLookup(HttpContext context, string path)
+    {
+        if (!HttpMethods.IsGet(context.Request.Method)) return false;
+        if (string.Equals(path, "/Packages/Komga", StringComparison.OrdinalIgnoreCase)) return true;
+
+        if (path.StartsWith("/Packages/", StringComparison.OrdinalIgnoreCase) &&
+            context.Request.Query.TryGetValue("assemblyGuid", out var guidRaw) &&
+            Guid.TryParse(guidRaw.FirstOrDefault(), out var guid) &&
+            guid == KomgaPluginGuid)
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task HandlePackageInfoFallbackAsync(HttpContext context)
+    {
+        var originalBody = context.Response.Body;
+        using var buffer = new MemoryStream();
+        context.Response.Body = buffer;
+
+        await _next(context).ConfigureAwait(false);
+
+        if (context.Response.StatusCode == StatusCodes.Status404NotFound)
+        {
+            var version = Plugin.Instance?.Version.ToString() ?? "1.0.0.0";
+            var pkg = new PackageInfo
+            {
+                Id = KomgaPluginGuid,
+                Name = Plugin.Instance?.Name ?? "Komga",
+                Category = "General",
+                Owner = "komga-jellyfin",
+                Overview = "在 Jellyfin 内提供完整的 Komga 风格漫画书架、阅读列表、合集与在线阅读器",
+                Description = Plugin.Instance?.Description ?? "原生 C# 漫画/杂志管理与在线阅读插件（复用 Jellyfin 账号、权限与 Books 媒体库，内置 Komga Next-UI 与原生阅读器）。",
+                Versions = new List<VersionInfo>
+                {
+                    new()
+                    {
+                        Version = version,
+                        TargetAbi = "12.0.0.0",
+                        Changelog = "原生 C# Jellyfin 12+ 插件：CBZ/CBR 扫描、Collections、ReadLists、页码级进度、Vue 3 阅读器。",
+                        Timestamp = "2026-12-02T00:00:00Z",
+                        RepositoryName = "Local Manual Install",
+                        RepositoryUrl = "https://github.com/88hi/komga/tree/feat/jellyfin-plugin",
+                    }
+                }
+            };
+
+            var jsonBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(pkg));
+            context.Response.Clear();
+            context.Response.StatusCode = StatusCodes.Status200OK;
+            context.Response.ContentType = "application/json; charset=utf-8";
+            context.Response.ContentLength = jsonBytes.Length;
+            context.Response.Body = originalBody;
+            await originalBody.WriteAsync(jsonBytes).ConfigureAwait(false);
+            return;
+        }
+
+        context.Response.Body = originalBody;
+        buffer.Position = 0;
+        await buffer.CopyToAsync(originalBody).ConfigureAwait(false);
     }
 
     private string? ResolveResourceName(string subPath)
@@ -189,7 +263,9 @@ public partial class KomgaMiddleware
     private static bool IsJellyfinWebIndexRequest(string path)
     {
         return string.Equals(path, "/web/index.html", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(path, "/web/", StringComparison.OrdinalIgnoreCase);
+            || string.Equals(path, "/web/", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, "/web", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, "/index.html", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task HandleJellyfinIndexInjectionAsync(HttpContext context)
@@ -198,9 +274,13 @@ public partial class KomgaMiddleware
         using var buffer = new MemoryStream();
         context.Response.Body = buffer;
 
-        // Avoid gzipped upstream response so we can inspect/rewrite plain HTML safely
+        // Avoid gzipped or 304 Not Modified responses so we always inspect and inject into fresh HTML
         var originalAcceptEncoding = context.Request.Headers.AcceptEncoding;
+        var originalIfNoneMatch = context.Request.Headers.IfNoneMatch;
+        var originalIfModifiedSince = context.Request.Headers.IfModifiedSince;
         context.Request.Headers.Remove("Accept-Encoding");
+        context.Request.Headers.Remove("If-None-Match");
+        context.Request.Headers.Remove("If-Modified-Since");
 
         try
         {
@@ -208,10 +288,9 @@ public partial class KomgaMiddleware
         }
         finally
         {
-            if (originalAcceptEncoding.Count > 0)
-            {
-                context.Request.Headers.AcceptEncoding = originalAcceptEncoding;
-            }
+            if (originalAcceptEncoding.Count > 0) context.Request.Headers.AcceptEncoding = originalAcceptEncoding;
+            if (originalIfNoneMatch.Count > 0) context.Request.Headers.IfNoneMatch = originalIfNoneMatch;
+            if (originalIfModifiedSince.Count > 0) context.Request.Headers.IfModifiedSince = originalIfModifiedSince;
         }
 
         buffer.Position = 0;
@@ -232,6 +311,8 @@ public partial class KomgaMiddleware
             }
 
             var bytes = Encoding.UTF8.GetBytes(html);
+            context.Response.Headers.CacheControl = "no-store, no-cache";
+            context.Response.Headers.Remove("ETag");
             context.Response.ContentLength = bytes.Length;
             context.Response.Body = originalBody;
             await originalBody.WriteAsync(bytes).ConfigureAwait(false);
