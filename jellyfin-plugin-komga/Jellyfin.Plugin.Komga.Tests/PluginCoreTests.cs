@@ -1,8 +1,16 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Jellyfin.Plugin.Komga.Controllers;
 using Jellyfin.Plugin.Komga.Data;
 using Jellyfin.Plugin.Komga.Models;
 using Jellyfin.Plugin.Komga.Scanner;
+using Jellyfin.Plugin.Komga.Services;
+using Jellyfin.Plugin.Komga.Web;
+using MediaBrowser.Common.Configuration;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
 using SkiaSharp;
 using Xunit;
 
@@ -275,5 +283,188 @@ public class PluginCoreTests : IDisposable
             new List<BookDto> { KomgaQueryService.BuildBookDto(b1, sr, null), KomgaQueryService.BuildBookDto(b2, sr, null) },
             new[] { "metadata.numberSort,desc" });
         Assert.Equal("b2", sortedDesc[0].Id);
+    }
+
+    private static void WriteSampleCbz(string path, string title)
+    {
+        var page1 = CreateSampleJpeg(400, 600, SKColors.SteelBlue);
+        using var fs = File.Create(path);
+        using var zip = new ZipArchive(fs, ZipArchiveMode.Create);
+        var e1 = zip.CreateEntry("01.jpg");
+        using (var s = e1.Open()) s.Write(page1);
+        var eXml = zip.CreateEntry("ComicInfo.xml");
+        using (var s = eXml.Open()) s.Write(Encoding.UTF8.GetBytes($"<ComicInfo><Title>{title}</Title></ComicInfo>"));
+    }
+
+    [Fact]
+    public async Task KomgaLibrarySyncService_ScansSeriesAndOneshotsWithoutForeignKeyError()
+    {
+        var db = new KomgaDb(Path.Combine(_tempDir, "scan-db"));
+        var libRoot = Path.Combine(_tempDir, "BooksRoot");
+        var seriesDir = Path.Combine(libRoot, "My Manga");
+        Directory.CreateDirectory(seriesDir);
+
+        WriteSampleCbz(Path.Combine(libRoot, "StandaloneOneshot.cbz"), "Oneshot Story");
+        WriteSampleCbz(Path.Combine(seriesDir, "Ch01.cbz"), "Chapter 1");
+        WriteSampleCbz(Path.Combine(seriesDir, "Ch02.cbz"), "Chapter 2");
+
+        const string libId = "lib-books-1";
+        db.SyncLibraries(new List<(string, string, List<string>)>
+        {
+            (libId, "Books", new List<string> { libRoot })
+        });
+
+        var syncService = new KomgaLibrarySyncService(
+            libraryManager: null!,
+            db: db,
+            sse: new KomgaSseService(),
+            logger: NullLogger<KomgaLibrarySyncService>.Instance);
+
+        await syncService.ScanSingleLibraryInternalAsync(libId, "Books", new List<string> { libRoot }, forceAnalyze: true, CancellationToken.None);
+
+        var counts = db.GetCounts();
+        Assert.Equal(1, counts.Libraries);
+        Assert.Equal(2, counts.Series);
+        Assert.Equal(3, counts.Books);
+
+        var books = db.GetAllBookRows(new[] { libId });
+        Assert.All(books, b =>
+        {
+            Assert.Equal("READY", b.Media.Status);
+            Assert.Single(db.GetThumbnails("BOOK", b.Id));
+        });
+    }
+
+    [Fact]
+    public void KomgaControllerBase_SerializesCamelCaseAndPreservesDictionaryKeys()
+    {
+        var userJson = JsonSerializer.Serialize(
+            new UserDto { Id = "u1", Email = "alice", Roles = new List<string> { "USER", "ADMIN" } },
+            KomgaControllerBase.CamelCaseJsonOptions);
+        using (var doc = JsonDocument.Parse(userJson))
+        {
+            Assert.Equal("u1", doc.RootElement.GetProperty("id").GetString());
+            Assert.Equal("alice", doc.RootElement.GetProperty("email").GetString());
+            Assert.Equal(2, doc.RootElement.GetProperty("roles").GetArrayLength());
+            Assert.False(doc.RootElement.TryGetProperty("Id", out _));
+        }
+
+        var claimJson = JsonSerializer.Serialize(
+            new ClaimStatusDto { IsClaimed = true },
+            KomgaControllerBase.CamelCaseJsonOptions);
+        Assert.Contains("\"isClaimed\":true", claimJson);
+
+        var settingsJson = JsonSerializer.Serialize(
+            new Dictionary<string, ClientSettingDto>
+            {
+                ["webui.theme"] = new ClientSettingDto { Value = "dark", AllowUnauthorized = true }
+            },
+            KomgaControllerBase.CamelCaseJsonOptions);
+        using (var doc = JsonDocument.Parse(settingsJson))
+        {
+            var entry = doc.RootElement.GetProperty("webui.theme");
+            Assert.Equal("dark", entry.GetProperty("value").GetString());
+            Assert.True(entry.GetProperty("allowUnauthorized").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task KomgaMiddleware_ServesEmbeddedUiAndResolvesEveryIndexAsset()
+    {
+        var appPaths = new StubApplicationPaths(_tempDir);
+        var mw = new KomgaMiddleware(_ => Task.CompletedTask, appPaths, NullLogger<KomgaMiddleware>.Instance);
+
+        var ctx = new DefaultHttpContext();
+        ctx.Request.Method = HttpMethods.Get;
+        ctx.Request.Path = "/komga/";
+        using var body = new MemoryStream();
+        ctx.Response.Body = body;
+
+        await mw.InvokeAsync(ctx);
+
+        Assert.Equal(StatusCodes.Status200OK, ctx.Response.StatusCode);
+        var html = Encoding.UTF8.GetString(body.ToArray());
+        Assert.Contains("window.resourceBaseUrl = '/komga/';", html);
+
+        var matches = Regex.Matches(html, @"(?:href|src)=""/komga/([^""]+)""");
+        Assert.NotEmpty(matches);
+        foreach (Match m in matches)
+        {
+            var subPath = m.Groups[1].Value;
+            var resolved = mw.ResolveResourceName(subPath);
+            Assert.False(string.IsNullOrEmpty(resolved), $"Embedded asset missing for /komga/{subPath}");
+        }
+    }
+
+    [Fact]
+    public async Task KomgaMiddleware_InjectsScriptIntoJellyfinWebIndexAndShortCircuitsPackageLookup()
+    {
+        var webDir = Path.Combine(_tempDir, "jellyfin-web");
+        Directory.CreateDirectory(webDir);
+        File.WriteAllText(
+            Path.Combine(webDir, "index.html"),
+            "<!DOCTYPE html><html><head><title>Jellyfin</title></head><body><div id=\"reactRoot\"></div></body></html>");
+
+        var nextCalled = false;
+        var appPaths = new StubApplicationPaths(webDir);
+        var mw = new KomgaMiddleware(_ =>
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        }, appPaths, NullLogger<KomgaMiddleware>.Instance);
+
+        // 1. /web/ returns index.html with komga-jf-inject.js injected
+        var webCtx = new DefaultHttpContext();
+        webCtx.Request.Method = HttpMethods.Get;
+        webCtx.Request.Path = "/web/";
+        using var webBody = new MemoryStream();
+        webCtx.Response.Body = webBody;
+
+        await mw.InvokeAsync(webCtx);
+
+        Assert.False(nextCalled);
+        Assert.Equal(StatusCodes.Status200OK, webCtx.Response.StatusCode);
+        var webHtml = Encoding.UTF8.GetString(webBody.ToArray());
+        Assert.Contains("<script src=\"/komga/komga-jf-inject.js\" defer></script></body>", webHtml);
+
+        // 2. /Packages/Komga short-circuits with 200 OK valid PackageInfo JSON
+        var pkgCtx = new DefaultHttpContext();
+        pkgCtx.Request.Method = HttpMethods.Get;
+        pkgCtx.Request.Path = "/Packages/Komga";
+        pkgCtx.Request.QueryString = new QueryString("?assemblyGuid=8f4a7e3b-5c2d-4e9a-9f1b-6d2c3a4e5f01");
+        using var pkgBody = new MemoryStream();
+        pkgCtx.Response.Body = pkgBody;
+
+        await mw.InvokeAsync(pkgCtx);
+
+        Assert.False(nextCalled);
+        Assert.Equal(StatusCodes.Status200OK, pkgCtx.Response.StatusCode);
+        using var pkgDoc = JsonDocument.Parse(pkgBody.ToArray());
+        Assert.Equal("Komga", pkgDoc.RootElement.GetProperty("name").GetString());
+        Assert.Equal("8f4a7e3b-5c2d-4e9a-9f1b-6d2c3a4e5f01", pkgDoc.RootElement.GetProperty("guid").GetString());
+        Assert.Equal("1.0.0.0", pkgDoc.RootElement.GetProperty("versions")[0].GetProperty("VersionNumber").GetString());
+    }
+
+    private sealed class StubApplicationPaths : IApplicationPaths
+    {
+        public StubApplicationPaths(string webPath) => WebPath = webPath;
+
+        public string ProgramDataPath => string.Empty;
+        public string WebPath { get; }
+        public string ProgramSystemPath => string.Empty;
+        public string DataPath => string.Empty;
+        public string ImageCachePath => string.Empty;
+        public string PluginsPath => string.Empty;
+        public string PluginConfigurationsPath => string.Empty;
+        public string LogDirectoryPath => string.Empty;
+        public string ConfigurationDirectoryPath => string.Empty;
+        public string SystemConfigurationFilePath => string.Empty;
+        public string CachePath => string.Empty;
+        public string TempDirectory => string.Empty;
+        public string VirtualDataPath => string.Empty;
+        public string TrickplayPath => string.Empty;
+        public string BackupPath => string.Empty;
+        public void MakeSanityCheckOrThrow() { }
+        public void CreateAndCheckMarker(string path, string markerName, bool recursive) { }
     }
 }

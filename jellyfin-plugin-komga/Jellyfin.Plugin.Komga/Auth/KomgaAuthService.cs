@@ -1,6 +1,9 @@
+using System.Text.RegularExpressions;
+using Jellyfin.Data.Queries;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.Komga.Models;
+using MediaBrowser.Controller.Devices;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Net;
 using MediaBrowser.Controller.Session;
@@ -21,11 +24,12 @@ public sealed class KomgaAuthResult
     public string? Token { get; init; }
 }
 
-public class KomgaAuthService
+public partial class KomgaAuthService
 {
     public const string TokenCookieName = "KOMGA_JF_TOKEN";
 
     private readonly IAuthorizationContext _authorizationContext;
+    private readonly IDeviceManager _deviceManager;
     private readonly ISessionManager _sessionManager;
     private readonly IUserManager _userManager;
     private readonly ILibraryManager _libraryManager;
@@ -33,12 +37,14 @@ public class KomgaAuthService
 
     public KomgaAuthService(
         IAuthorizationContext authorizationContext,
+        IDeviceManager deviceManager,
         ISessionManager sessionManager,
         IUserManager userManager,
         ILibraryManager libraryManager,
         ILogger<KomgaAuthService> logger)
     {
         _authorizationContext = authorizationContext;
+        _deviceManager = deviceManager;
         _sessionManager = sessionManager;
         _userManager = userManager;
         _libraryManager = libraryManager;
@@ -64,51 +70,25 @@ public class KomgaAuthService
             _logger.LogDebug(ex, "AuthorizationContext lookup failed");
         }
 
-        // Fallback to cookie token (needed for <img>, download links, and SSE EventSource)
-        if (user is null && httpContext.Request.Cookies.TryGetValue(TokenCookieName, out var cookieToken) && !string.IsNullOrWhiteSpace(cookieToken))
+        // Fallback token extraction for Jellyfin 12+ (where EnableLegacyAuthorization defaults to false)
+        // and for <img>, downloads, and SSE EventSource requests authenticated via KOMGA_JF_TOKEN cookie.
+        if (user is null)
         {
-            try
+            foreach (var candidate in ExtractCandidateTokens(httpContext))
             {
-                var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? string.Empty;
-                var session = await _sessionManager
-                    .GetSessionByAuthenticationToken(cookieToken, string.Empty, remoteIp)
-                    .ConfigureAwait(false);
-                if (session is not null)
+                var resolved = await ResolveUserByTokenAsync(candidate, httpContext).ConfigureAwait(false);
+                if (resolved is not null)
                 {
-                    user = _userManager.GetUserById(session.UserId);
-                    token = cookieToken;
+                    user = resolved;
+                    token = candidate;
+                    break;
                 }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Session lookup via cookie failed");
-            }
-        }
-
-        // Also check X-Emby-Token directly if AuthorizationContext didn't populate user
-        if (user is null && httpContext.Request.Headers.TryGetValue("X-Emby-Token", out var headerToken) && !string.IsNullOrWhiteSpace(headerToken))
-        {
-            try
-            {
-                var rawToken = headerToken.ToString();
-                var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? string.Empty;
-                var session = await _sessionManager
-                    .GetSessionByAuthenticationToken(rawToken, string.Empty, remoteIp)
-                    .ConfigureAwait(false);
-                if (session is not null)
-                {
-                    user = _userManager.GetUserById(session.UserId);
-                    token = rawToken;
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Session lookup via X-Emby-Token failed");
             }
         }
 
         if (user is null)
         {
+            _logger.LogDebug("Komga request {Path} failed Jellyfin authentication", httpContext.Request.Path);
             return null;
         }
 
@@ -132,6 +112,94 @@ public class KomgaAuthService
 
         return BuildAuthResult(user, token);
     }
+
+    private async Task<User?> ResolveUserByTokenAsync(string rawToken, HttpContext httpContext)
+    {
+        // 1. Primary Jellyfin 12 DB lookup via IDeviceManager (same source of truth as AuthorizationContext)
+        try
+        {
+            var device = _deviceManager
+                .GetDevices(new DeviceQuery { AccessToken = rawToken })
+                .Items
+                .FirstOrDefault();
+            if (device is not null && device.UserId != Guid.Empty)
+            {
+                var user = _userManager.GetUserById(device.UserId);
+                if (user is not null)
+                {
+                    return user;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "DeviceManager token lookup failed");
+        }
+
+        // 2. Fallback to active in-memory session lookup
+        try
+        {
+            var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? string.Empty;
+            var session = await _sessionManager
+                .GetSessionByAuthenticationToken(rawToken, string.Empty, remoteIp)
+                .ConfigureAwait(false);
+            if (session is not null)
+            {
+                return _userManager.GetUserById(session.UserId);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "SessionManager token lookup failed");
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> ExtractCandidateTokens(HttpContext httpContext)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        // Authorization: MediaBrowser Token="..." or Emby Token="..."
+        if (httpContext.Request.Headers.TryGetValue("Authorization", out var authHeader))
+        {
+            var rawAuth = authHeader.ToString();
+            var match = AuthHeaderTokenRegex().Match(rawAuth);
+            if (match.Success)
+            {
+                var t = match.Groups[1].Value.Trim();
+                if (!string.IsNullOrEmpty(t) && seen.Add(t)) yield return t;
+            }
+        }
+
+        if (httpContext.Request.Headers.TryGetValue("X-Emby-Token", out var embyToken))
+        {
+            var t = embyToken.ToString().Trim();
+            if (!string.IsNullOrEmpty(t) && seen.Add(t)) yield return t;
+        }
+
+        if (httpContext.Request.Headers.TryGetValue("X-MediaBrowser-Token", out var mbToken))
+        {
+            var t = mbToken.ToString().Trim();
+            if (!string.IsNullOrEmpty(t) && seen.Add(t)) yield return t;
+        }
+
+        if (httpContext.Request.Cookies.TryGetValue(TokenCookieName, out var cookieToken))
+        {
+            var t = cookieToken.Trim();
+            if (!string.IsNullOrEmpty(t) && seen.Add(t)) yield return t;
+        }
+
+        if (httpContext.Request.Query.TryGetValue("ApiKey", out var apiKey) ||
+            httpContext.Request.Query.TryGetValue("api_key", out apiKey))
+        {
+            var t = apiKey.ToString().Trim();
+            if (!string.IsNullOrEmpty(t) && seen.Add(t)) yield return t;
+        }
+    }
+
+    [GeneratedRegex(@"Token=""([^""]+)""", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex AuthHeaderTokenRegex();
 
     private KomgaAuthResult BuildAuthResult(User user, string? token)
     {

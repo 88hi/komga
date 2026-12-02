@@ -32,6 +32,9 @@
 
   function isLoggedIn() {
     try {
+      if (window.ApiClient && typeof window.ApiClient.accessToken === 'function' && window.ApiClient.accessToken()) {
+        return true;
+      }
       var raw = localStorage.getItem('jellyfin_credentials');
       if (!raw) return false;
       var parsed = JSON.parse(raw);
@@ -140,22 +143,7 @@
       '</svg>';
   }
 
-  // 1. Jellyfin 12 Modern Top AppBar injection (always visible on desktop & mobile)
-  function injectModernHeaderButton() {
-    if (!isLoggedIn()) {
-      var existing = document.getElementById(HEADER_BTN_ID);
-      if (existing) existing.remove();
-      return;
-    }
-    if (document.getElementById(HEADER_BTN_ID)) return;
-
-    var toolbar = document.querySelector('header.MuiAppBar-root .MuiToolbar-root');
-    if (!toolbar) return;
-
-    // Prefer inserting inside the right-hand actions container, or directly in toolbar before last child
-    var children = toolbar.children;
-    if (!children || children.length === 0) return;
-
+  function createHeaderButton() {
     var btn = document.createElement('button');
     btn.id = HEADER_BTN_ID;
     btn.type = 'button';
@@ -191,13 +179,34 @@
       e.stopPropagation();
       openKomgaFrame(true);
     });
+    return btn;
+  }
 
-    // In BaseToolbar, the second-to-last child is the flexGrow:1 Box holding SyncPlay/Cast/Search
-    var actionBox = children.length >= 2 ? children[children.length - 2] : null;
-    if (actionBox && actionBox.tagName === 'DIV') {
-      actionBox.insertBefore(btn, actionBox.firstChild);
-    } else {
-      toolbar.insertBefore(btn, toolbar.lastElementChild);
+  // 1. Jellyfin 12 Modern Top AppBar (or Classic skinHeader) injection
+  function injectHeaderButton() {
+    if (!isLoggedIn()) {
+      var existing = document.getElementById(HEADER_BTN_ID);
+      if (existing) existing.remove();
+      return;
+    }
+    if (document.getElementById(HEADER_BTN_ID)) return;
+
+    var toolbar = document.querySelector('header.MuiAppBar-root .MuiToolbar-root, header .MuiToolbar-root');
+    if (toolbar && toolbar.children && toolbar.children.length > 0) {
+      var btn = createHeaderButton();
+      var children = toolbar.children;
+      var actionBox = children.length >= 2 ? children[children.length - 2] : null;
+      if (actionBox && actionBox.tagName === 'DIV') {
+        actionBox.insertBefore(btn, actionBox.firstChild);
+      } else {
+        toolbar.insertBefore(btn, toolbar.lastElementChild);
+      }
+      return;
+    }
+
+    var legacyHeaderRight = document.querySelector('.skinHeader:not(.hide) .headerRight');
+    if (legacyHeaderRight && window.getComputedStyle(legacyHeaderRight).display !== 'none') {
+      legacyHeaderRight.insertBefore(createHeaderButton(), legacyHeaderRight.firstChild);
     }
   }
 
@@ -223,7 +232,8 @@
     a.style.cssText = 'display:flex;align-items:center;width:100%;padding:8px 16px;color:inherit;text-decoration:none;cursor:pointer;';
     a.innerHTML =
       '<div class="MuiListItemIcon-root" style="min-width:56px;display:inline-flex;color:inherit;">' + createBookSvg() + '</div>' +
-      '<div class="MuiListItemText-root"><span class="MuiTypography-root MuiListItemText-primary">' + label + '</span></div>';
+      '<div class="MuiListItemText-root"><span class="MuiTypography-root MuiListItemText-primary"></span></div>';
+    a.querySelector('.MuiListItemText-primary').textContent = label;
 
     a.addEventListener('click', function (e) {
       e.preventDefault();
@@ -237,6 +247,7 @@
 
   // 3. Jellyfin Classic / Legacy Drawer (only when visible, never the hidden React stub)
   function injectLegacyNavItem() {
+    if (!isLoggedIn()) return;
     if (document.getElementById(NAV_ID)) return;
 
     var legacyDrawer = document.querySelector('.mainDrawer:not(.hide)');
@@ -269,7 +280,7 @@
   }
 
   function injectAll() {
-    injectModernHeaderButton();
+    injectHeaderButton();
     injectModernDrawerItem();
     injectLegacyNavItem();
   }
@@ -295,6 +306,12 @@
     if (document.body) {
       observer.observe(document.body, { childList: true, subtree: true });
     }
+    var ticks = 0;
+    var timer = setInterval(function () {
+      injectAll();
+      ticks++;
+      if (ticks >= 30) clearInterval(timer);
+    }, 500);
   }
 
   if (document.readyState === 'loading') {

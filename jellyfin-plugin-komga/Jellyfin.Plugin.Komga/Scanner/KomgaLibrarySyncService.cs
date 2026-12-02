@@ -145,7 +145,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
         return booksLibs;
     }
 
-    private Task ScanSingleLibraryInternalAsync(
+    internal Task ScanSingleLibraryInternalAsync(
         string libraryId,
         string libraryName,
         List<string> roots,
@@ -311,6 +311,31 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
         var now = DateTime.UtcNow;
         var parsedBookInfos = new List<ComicInfoMetadata>();
         var maxFileMtime = DateTime.MinValue;
+
+        // Ensure parent series row exists in SQLite BEFORE upserting any books (books.series_id FK -> series.id)
+        if (prevSeries is null)
+        {
+            _db.UpsertSeries(new KomgaSeriesRow
+            {
+                Id = seriesId,
+                LibraryId = libraryId,
+                Name = seriesName,
+                Url = seriesPath,
+                Oneshot = oneshot,
+                Deleted = false,
+                Created = now,
+                LastModified = now,
+                FileLastModified = now,
+                Metadata = new SeriesMetadataDto
+                {
+                    Status = "ONGOING",
+                    Title = seriesName,
+                    TitleSort = seriesName,
+                    Created = now,
+                    LastModified = now,
+                },
+            });
+        }
 
         for (var i = 0; i < comicFiles.Count; i++)
         {

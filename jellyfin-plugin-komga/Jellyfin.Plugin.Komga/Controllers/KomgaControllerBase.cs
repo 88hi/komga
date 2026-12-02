@@ -1,4 +1,7 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Jellyfin.Plugin.Komga.Auth;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Jellyfin.Plugin.Komga.Controllers;
@@ -6,12 +9,33 @@ namespace Jellyfin.Plugin.Komga.Controllers;
 [ApiController]
 public abstract class KomgaControllerBase : ControllerBase
 {
+    public static readonly JsonSerializerOptions CamelCaseJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DictionaryKeyPolicy = null,
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+    };
+
     protected KomgaAuthService AuthService { get; }
 
     protected KomgaControllerBase(KomgaAuthService authService)
     {
         AuthService = authService;
     }
+
+    // Override MVC Ok/BadRequest/Unauthorized/StatusCode helpers so Komga API responses always serialize
+    // as camelCase JSON instead of Jellyfin's global PascalCaseJsonProfileFormatter.
+    protected new IActionResult Ok(object? value) =>
+        new JsonResult(value, CamelCaseJsonOptions) { StatusCode = StatusCodes.Status200OK };
+
+    protected new IActionResult BadRequest(object? error) =>
+        new JsonResult(error, CamelCaseJsonOptions) { StatusCode = StatusCodes.Status400BadRequest };
+
+    protected new IActionResult Unauthorized(object? value) =>
+        new JsonResult(value, CamelCaseJsonOptions) { StatusCode = StatusCodes.Status401Unauthorized };
+
+    protected new IActionResult StatusCode(int statusCode, object? value) =>
+        new JsonResult(value, CamelCaseJsonOptions) { StatusCode = statusCode };
 
     protected async Task<(KomgaAuthResult? Auth, IActionResult? ErrorResult)> RequireAuthAsync(bool requireAdmin = false)
     {
@@ -23,7 +47,7 @@ public abstract class KomgaControllerBase : ControllerBase
 
         if (requireAdmin && !auth.IsAdmin)
         {
-            return (null, StatusCode(403, new { message = "Admin role required" }));
+            return (null, StatusCode(StatusCodes.Status403Forbidden, new { message = "Admin role required" }));
         }
 
         return (auth, null);

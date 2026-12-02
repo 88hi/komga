@@ -2,7 +2,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using MediaBrowser.Model.Updates;
+using MediaBrowser.Common.Configuration;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.Logging;
@@ -17,14 +17,16 @@ public partial class KomgaMiddleware
     private static readonly Guid KomgaPluginGuid = Guid.Parse("8f4a7e3b-5c2d-4e9a-9f1b-6d2c3a4e5f01");
 
     private readonly RequestDelegate _next;
+    private readonly IApplicationPaths _appPaths;
     private readonly ILogger<KomgaMiddleware> _logger;
     private readonly Assembly _assembly;
     private readonly Dictionary<string, string> _uiResources;
     private readonly FileExtensionContentTypeProvider _contentTypeProvider = new();
 
-    public KomgaMiddleware(RequestDelegate next, ILogger<KomgaMiddleware> logger)
+    public KomgaMiddleware(RequestDelegate next, IApplicationPaths appPaths, ILogger<KomgaMiddleware> logger)
     {
         _next = next;
+        _appPaths = appPaths;
         _logger = logger;
         _assembly = typeof(KomgaMiddleware).Assembly;
 
@@ -106,18 +108,22 @@ public partial class KomgaMiddleware
             return;
         }
 
-        // Provide local PackageInfo fallback for Dashboard -> Plugins -> Komga so Jellyfin Web doesn't show "Error retrieving plugin details from repository"
+        // Short-circuit local PackageInfo for Dashboard -> Plugins -> Komga so Jellyfin Web never fails querying external repositories
         if (IsKomgaPackageLookup(context, path))
         {
-            await HandlePackageInfoFallbackAsync(context).ConfigureAwait(false);
+            await ServeLocalPackageInfoAsync(context).ConfigureAwait(false);
             return;
         }
 
-        // Inject Komga entry script into Jellyfin Web index.html
-        if (Plugin.Instance?.Configuration.InjectSidebarEntry != false && IsJellyfinWebIndexRequest(path))
+        // Serve Jellyfin Web index.html directly with Komga entry script injected
+        if (HttpMethods.IsGet(context.Request.Method)
+            && Plugin.Instance?.Configuration.InjectSidebarEntry != false
+            && IsJellyfinWebIndexRequest(path))
         {
-            await HandleJellyfinIndexInjectionAsync(context).ConfigureAwait(false);
-            return;
+            if (await TryServeInjectedJellyfinIndexAsync(context).ConfigureAwait(false))
+            {
+                return;
+            }
         }
 
         await _next(context).ConfigureAwait(false);
@@ -139,55 +145,41 @@ public partial class KomgaMiddleware
         return false;
     }
 
-    private async Task HandlePackageInfoFallbackAsync(HttpContext context)
+    private static async Task ServeLocalPackageInfoAsync(HttpContext context)
     {
-        var originalBody = context.Response.Body;
-        using var buffer = new MemoryStream();
-        context.Response.Body = buffer;
-
-        await _next(context).ConfigureAwait(false);
-
-        if (context.Response.StatusCode == StatusCodes.Status404NotFound)
+        var version = Plugin.Instance?.Version.ToString() ?? "1.0.0.0";
+        var payload = new
         {
-            var version = Plugin.Instance?.Version.ToString() ?? "1.0.0.0";
-            var pkg = new PackageInfo
+            name = Plugin.Instance?.Name ?? "Komga",
+            description = Plugin.Instance?.Description ?? "原生 C# 漫画/杂志管理与在线阅读插件（复用 Jellyfin 账号、权限与 Books 媒体库，内置 Komga Next-UI 与原生阅读器）。",
+            overview = "在 Jellyfin 内提供完整的 Komga 风格漫画书架、阅读列表、合集与在线阅读器",
+            owner = "komga-jellyfin",
+            category = "General",
+            guid = KomgaPluginGuid.ToString("D"),
+            versions = new[]
             {
-                Id = KomgaPluginGuid,
-                Name = Plugin.Instance?.Name ?? "Komga",
-                Category = "General",
-                Owner = "komga-jellyfin",
-                Overview = "在 Jellyfin 内提供完整的 Komga 风格漫画书架、阅读列表、合集与在线阅读器",
-                Description = Plugin.Instance?.Description ?? "原生 C# 漫画/杂志管理与在线阅读插件（复用 Jellyfin 账号、权限与 Books 媒体库，内置 Komga Next-UI 与原生阅读器）。",
-                Versions = new List<VersionInfo>
+                new
                 {
-                    new()
-                    {
-                        Version = version,
-                        TargetAbi = "12.0.0.0",
-                        Changelog = "原生 C# Jellyfin 12+ 插件：CBZ/CBR 扫描、Collections、ReadLists、页码级进度、Vue 3 阅读器。",
-                        Timestamp = "2026-12-02T00:00:00Z",
-                        RepositoryName = "Local Manual Install",
-                        RepositoryUrl = "https://github.com/88hi/komga/tree/feat/jellyfin-plugin",
-                    }
+                    version,
+                    VersionNumber = version,
+                    targetAbi = "12.0.0.0",
+                    changelog = "原生 C# Jellyfin 12+ 插件：CBZ/CBR 扫描、Collections、ReadLists、页码级进度、Vue 3 阅读器。",
+                    timestamp = "2026-12-02T00:00:00Z",
+                    repositoryName = "Local Manual Install",
+                    repositoryUrl = "https://github.com/88hi/komga/tree/feat/jellyfin-plugin",
                 }
-            };
+            }
+        };
 
-            var jsonBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(pkg));
-            context.Response.Clear();
-            context.Response.StatusCode = StatusCodes.Status200OK;
-            context.Response.ContentType = "application/json; charset=utf-8";
-            context.Response.ContentLength = jsonBytes.Length;
-            context.Response.Body = originalBody;
-            await originalBody.WriteAsync(jsonBytes).ConfigureAwait(false);
-            return;
-        }
-
-        context.Response.Body = originalBody;
-        buffer.Position = 0;
-        await buffer.CopyToAsync(originalBody).ConfigureAwait(false);
+        var jsonBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload));
+        context.Response.StatusCode = StatusCodes.Status200OK;
+        context.Response.ContentType = "application/json; charset=utf-8";
+        context.Response.Headers.CacheControl = "no-store, no-cache";
+        context.Response.ContentLength = jsonBytes.Length;
+        await context.Response.Body.WriteAsync(jsonBytes).ConfigureAwait(false);
     }
 
-    private string? ResolveResourceName(string subPath)
+    internal string? ResolveResourceName(string subPath)
     {
         var dotted = subPath.Replace('/', '.');
         if (_uiResources.TryGetValue(dotted, out var exact))
@@ -211,6 +203,13 @@ public partial class KomgaMiddleware
         }
 
         return null;
+    }
+
+    internal static string TransformIndexHtml(string html)
+    {
+        html = BaseUrlScriptRegex().Replace(html, "window.resourceBaseUrl = '/komga/';");
+        html = RootAttrRegex().Replace(html, "$1=\"/komga/$2\"");
+        return html;
     }
 
     private async Task ServeEmbeddedResourceAsync(HttpContext context, string resourceName, string contentType, bool cache)
@@ -248,11 +247,7 @@ public partial class KomgaMiddleware
         }
 
         using var reader = new StreamReader(stream, Encoding.UTF8);
-        var html = await reader.ReadToEndAsync().ConfigureAwait(false);
-
-        // Rewrite Thymeleaf/root base URLs to /komga/
-        html = BaseUrlScriptRegex().Replace(html, "window.resourceBaseUrl = '/komga/';");
-        html = RootAttrRegex().Replace(html, "$1=\"/komga/$2\"");
+        var html = TransformIndexHtml(await reader.ReadToEndAsync().ConfigureAwait(false));
 
         context.Response.StatusCode = StatusCodes.Status200OK;
         context.Response.ContentType = "text/html; charset=utf-8";
@@ -264,64 +259,45 @@ public partial class KomgaMiddleware
     {
         return string.Equals(path, "/web/index.html", StringComparison.OrdinalIgnoreCase)
             || string.Equals(path, "/web/", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(path, "/web", StringComparison.OrdinalIgnoreCase)
             || string.Equals(path, "/index.html", StringComparison.OrdinalIgnoreCase);
     }
 
-    private async Task HandleJellyfinIndexInjectionAsync(HttpContext context)
+    private async Task<bool> TryServeInjectedJellyfinIndexAsync(HttpContext context)
     {
-        var originalBody = context.Response.Body;
-        using var buffer = new MemoryStream();
-        context.Response.Body = buffer;
-
-        // Avoid gzipped or 304 Not Modified responses so we always inspect and inject into fresh HTML
-        var originalAcceptEncoding = context.Request.Headers.AcceptEncoding;
-        var originalIfNoneMatch = context.Request.Headers.IfNoneMatch;
-        var originalIfModifiedSince = context.Request.Headers.IfModifiedSince;
-        context.Request.Headers.Remove("Accept-Encoding");
-        context.Request.Headers.Remove("If-None-Match");
-        context.Request.Headers.Remove("If-Modified-Since");
-
         try
         {
-            await _next(context).ConfigureAwait(false);
-        }
-        finally
-        {
-            if (originalAcceptEncoding.Count > 0) context.Request.Headers.AcceptEncoding = originalAcceptEncoding;
-            if (originalIfNoneMatch.Count > 0) context.Request.Headers.IfNoneMatch = originalIfNoneMatch;
-            if (originalIfModifiedSince.Count > 0) context.Request.Headers.IfModifiedSince = originalIfModifiedSince;
-        }
+            var webPath = _appPaths.WebPath;
+            if (string.IsNullOrWhiteSpace(webPath))
+            {
+                return false;
+            }
 
-        buffer.Position = 0;
-        var contentType = context.Response.ContentType ?? string.Empty;
-        if (context.Response.StatusCode == StatusCodes.Status200OK &&
-            contentType.Contains("text/html", StringComparison.OrdinalIgnoreCase))
-        {
-            using var reader = new StreamReader(buffer, Encoding.UTF8, leaveOpen: true);
-            var html = await reader.ReadToEndAsync().ConfigureAwait(false);
+            var indexPath = Path.Combine(webPath, "index.html");
+            if (!File.Exists(indexPath))
+            {
+                return false;
+            }
 
+            var html = await File.ReadAllTextAsync(indexPath, Encoding.UTF8).ConfigureAwait(false);
             if (!html.Contains("komga-jf-inject.js", StringComparison.OrdinalIgnoreCase))
             {
                 var idx = html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
-                if (idx >= 0)
-                {
-                    html = html.Insert(idx, InjectScriptTag);
-                }
+                html = idx >= 0 ? html.Insert(idx, InjectScriptTag) : html + InjectScriptTag;
             }
 
             var bytes = Encoding.UTF8.GetBytes(html);
+            context.Response.StatusCode = StatusCodes.Status200OK;
+            context.Response.ContentType = "text/html; charset=utf-8";
             context.Response.Headers.CacheControl = "no-store, no-cache";
-            context.Response.Headers.Remove("ETag");
             context.Response.ContentLength = bytes.Length;
-            context.Response.Body = originalBody;
-            await originalBody.WriteAsync(bytes).ConfigureAwait(false);
-            return;
+            await context.Response.Body.WriteAsync(bytes).ConfigureAwait(false);
+            return true;
         }
-
-        context.Response.Body = originalBody;
-        buffer.Position = 0;
-        await buffer.CopyToAsync(originalBody).ConfigureAwait(false);
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to serve injected Jellyfin web index.html");
+            return false;
+        }
     }
 
     [GeneratedRegex(@"window\.resourceBaseUrl\s*=\s*[^;\n]+;?", RegexOptions.Compiled)]

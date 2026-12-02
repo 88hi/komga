@@ -58,8 +58,13 @@ export function setupOpenapiClient() {
   })
   client.interceptors.request.use((request) => {
     const token = getJellyfinToken()
-    if (token && !request.headers.has('X-Emby-Token')) {
-      request.headers.set('X-Emby-Token', token)
+    if (token) {
+      if (!request.headers.has('Authorization')) {
+        request.headers.set('Authorization', `MediaBrowser Token="${token}"`)
+      }
+      if (!request.headers.has('X-Emby-Token')) {
+        request.headers.set('X-Emby-Token', token)
+      }
     }
     return request
   })
