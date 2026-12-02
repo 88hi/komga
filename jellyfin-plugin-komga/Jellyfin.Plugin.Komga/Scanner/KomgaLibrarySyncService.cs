@@ -84,11 +84,11 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
             _isScanning = true;
             PublishTaskCount(1);
 
-            var booksLibs = SyncLibrariesFromJellyfin();
+            var booksLibs = GetLibrariesToScan();
             foreach (var lib in booksLibs)
             {
                 ct.ThrowIfCancellationRequested();
-                await ScanSingleLibraryInternalAsync(lib.Id, lib.Name, lib.Roots, forceAnalyze, ct).ConfigureAwait(false);
+                await ScanSingleLibraryInternalAsync(lib.Id, lib.Name, lib.Roots, lib.ScanDepth, forceAnalyze, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -107,11 +107,11 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
             _isScanning = true;
             PublishTaskCount(1);
 
-            var booksLibs = SyncLibrariesFromJellyfin();
+            var booksLibs = GetLibrariesToScan();
             var target = booksLibs.FirstOrDefault(l => string.Equals(l.Id, libraryId, StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrEmpty(target.Id))
             {
-                await ScanSingleLibraryInternalAsync(target.Id, target.Name, target.Roots, forceAnalyze, ct).ConfigureAwait(false);
+                await ScanSingleLibraryInternalAsync(target.Id, target.Name, target.Roots, target.ScanDepth, forceAnalyze, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -122,37 +122,112 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
         }
     }
 
-    private List<(string Id, string Name, List<string> Roots)> SyncLibrariesFromJellyfin()
+    private List<(string Id, string Name, List<string> Roots, int ScanDepth)> GetLibrariesToScan()
     {
-        var virtualFolders = _libraryManager.GetVirtualFolders();
-        var booksLibs = new List<(string Id, string Name, List<string> Roots)>();
-
-        foreach (var vf in virtualFolders)
+        if (Plugin.Instance?.Configuration.AutoSyncJellyfinBooks == true)
         {
-            if (vf.CollectionType != CollectionTypeOptions.books)
+            var virtualFolders = _libraryManager.GetVirtualFolders();
+            var booksLibs = new List<(string Id, string Name, List<string> Roots)>();
+
+            foreach (var vf in virtualFolders)
             {
-                continue;
+                if (vf.CollectionType != CollectionTypeOptions.books)
+                {
+                    continue;
+                }
+
+                var id = !string.IsNullOrWhiteSpace(vf.ItemId)
+                    ? vf.ItemId
+                    : KomgaDb.StableId($"lib:{vf.Name}");
+                var roots = vf.Locations?.Where(p => !string.IsNullOrWhiteSpace(p)).ToList() ?? new List<string>();
+                booksLibs.Add((id, vf.Name ?? "Books", roots));
             }
 
-            var id = !string.IsNullOrWhiteSpace(vf.ItemId)
-                ? vf.ItemId
-                : KomgaDb.StableId($"lib:{vf.Name}");
-            var roots = vf.Locations?.Where(p => !string.IsNullOrWhiteSpace(p)).ToList() ?? new List<string>();
-            booksLibs.Add((id, vf.Name ?? "Books", roots));
+            if (booksLibs.Count > 0)
+            {
+                _db.SyncLibraries(booksLibs);
+            }
         }
 
-        _db.SyncLibraries(booksLibs);
-        return booksLibs;
+        return _db.GetLibraries()
+            .Select(l => (l.Dto.Id, l.Dto.Name, l.Roots, l.Dto.ScanDepth))
+            .ToList();
+    }
+
+    private static bool IsIgnoredDirectory(string dirPath)
+    {
+        var dirName = Path.GetFileName(dirPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        return string.IsNullOrWhiteSpace(dirName)
+            || dirName.StartsWith('.')
+            || dirName.Equals("@eaDir", StringComparison.OrdinalIgnoreCase)
+            || dirName.Equals("#recycle", StringComparison.OrdinalIgnoreCase)
+            || dirName.Equals("@Recycle", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private List<string> EnumerateSubdirectoriesSafe(string dirPath)
+    {
+        try
+        {
+            return Directory.EnumerateDirectories(dirPath)
+                .Where(d => !IsIgnoredDirectory(d))
+                .OrderBy(d => d, NaturalSortComparer.Instance)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to enumerate subdirectories in {Dir}", dirPath);
+            return new List<string>();
+        }
+    }
+
+    private List<FileInfo> EnumerateDirectArchivesSafe(string dirPath)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(dirPath)
+                .Where(ArchiveReader.IsSupportedArchive)
+                .OrderBy(f => f, NaturalSortComparer.Instance)
+                .Select(f => new FileInfo(f))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to enumerate archive files in {Dir}", dirPath);
+            return new List<FileInfo>();
+        }
+    }
+
+    private List<FileInfo> EnumerateArchivesRecursivelySafe(string rootDir)
+    {
+        var result = new List<FileInfo>();
+        var queue = new Queue<string>();
+        queue.Enqueue(rootDir);
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            result.AddRange(EnumerateDirectArchivesSafe(current));
+            foreach (var subDir in EnumerateSubdirectoriesSafe(current))
+            {
+                queue.Enqueue(subDir);
+            }
+        }
+
+        return result
+            .OrderBy(f => f.FullName, NaturalSortComparer.Instance)
+            .ToList();
     }
 
     internal Task ScanSingleLibraryInternalAsync(
         string libraryId,
         string libraryName,
         List<string> roots,
+        int scanDepth,
         bool forceAnalyze,
         CancellationToken ct)
     {
-        _logger.LogInformation("Scanning Komga Books library {Name} ({Id})", libraryName, libraryId);
+        var normalizedDepth = KomgaDb.NormalizeScanDepth(scanDepth);
+        _logger.LogInformation("Scanning Komga library {Name} ({Id}) with depth={Depth}", libraryName, libraryId, normalizedDepth);
 
         var existingSeries = _db.GetAllSeriesRows(new[] { libraryId })
             .ToDictionary(s => s.Id, s => s, StringComparer.OrdinalIgnoreCase);
@@ -164,6 +239,54 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
 
         var thumbHeight = Plugin.Instance?.Configuration.ThumbnailMaxHeight ?? 600;
 
+        void RegisterOneshot(FileInfo fileInfo)
+        {
+            var baseName = Path.GetFileNameWithoutExtension(fileInfo.Name);
+            var seriesId = KomgaDb.StableId($"oneshot:{libraryId}:{fileInfo.FullName.ToLowerInvariant()}");
+            activeSeriesIds.Add(seriesId);
+
+            existingSeries.TryGetValue(seriesId, out var prevSeries);
+            var seriesRow = ProcessSeriesAndBooks(
+                libraryId,
+                seriesId,
+                baseName,
+                fileInfo.FullName,
+                oneshot: true,
+                new List<FileInfo> { fileInfo },
+                prevSeries,
+                existingBooks,
+                activeBookIds,
+                forceAnalyze,
+                thumbHeight,
+                ct);
+            _db.UpsertSeries(seriesRow);
+        }
+
+        void RegisterDirectorySeries(string seriesDir, List<FileInfo> comicFiles)
+        {
+            if (comicFiles.Count == 0) return;
+
+            var dirInfo = new DirectoryInfo(seriesDir);
+            var seriesId = KomgaDb.StableId($"series:{libraryId}:{dirInfo.FullName.ToLowerInvariant()}");
+            activeSeriesIds.Add(seriesId);
+
+            existingSeries.TryGetValue(seriesId, out var prevSeries);
+            var seriesRow = ProcessSeriesAndBooks(
+                libraryId,
+                seriesId,
+                dirInfo.Name,
+                dirInfo.FullName,
+                oneshot: false,
+                comicFiles,
+                prevSeries,
+                existingBooks,
+                activeBookIds,
+                forceAnalyze,
+                thumbHeight,
+                ct);
+            _db.UpsertSeries(seriesRow);
+        }
+
         foreach (var root in roots)
         {
             if (!Directory.Exists(root))
@@ -174,113 +297,61 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
 
             var rootFull = Path.GetFullPath(root);
 
-            // 1. Files directly in library root => Oneshot Series (Komga rule)
-            IEnumerable<string> rootFiles;
-            try
-            {
-                rootFiles = Directory.EnumerateFiles(rootFull)
-                    .Where(ArchiveReader.IsSupportedArchive)
-                    .OrderBy(f => f, NaturalSortComparer.Instance);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to enumerate root files in {Root}", rootFull);
-                rootFiles = Enumerable.Empty<string>();
-            }
-
-            foreach (var file in rootFiles)
+            // Files directly in library root => Oneshot Series (Komga rule)
+            foreach (var fileInfo in EnumerateDirectArchivesSafe(rootFull))
             {
                 ct.ThrowIfCancellationRequested();
-                var fileInfo = new FileInfo(file);
-                var baseName = Path.GetFileNameWithoutExtension(fileInfo.Name);
-                var seriesId = KomgaDb.StableId($"oneshot:{libraryId}:{fileInfo.FullName.ToLowerInvariant()}");
-                activeSeriesIds.Add(seriesId);
-
-                existingSeries.TryGetValue(seriesId, out var prevSeries);
-                var seriesRow = ProcessSeriesAndBooks(
-                    libraryId,
-                    seriesId,
-                    baseName,
-                    fileInfo.FullName,
-                    oneshot: true,
-                    new List<FileInfo> { fileInfo },
-                    prevSeries,
-                    existingBooks,
-                    activeBookIds,
-                    forceAnalyze,
-                    thumbHeight,
-                    ct);
-                _db.UpsertSeries(seriesRow);
+                RegisterOneshot(fileInfo);
             }
 
-            // 2. Directories under library root containing comic archives => Series (Komga rule)
-            var dirsToVisit = new Queue<string>();
-            try
+            if (normalizedDepth == 1)
             {
-                foreach (var subDir in Directory.EnumerateDirectories(rootFull))
+                // Level-1 folders: each direct child folder under root is 1 Series (collects all archives inside recursively)
+                foreach (var level1Dir in EnumerateSubdirectoriesSafe(rootFull))
                 {
-                    dirsToVisit.Enqueue(subDir);
+                    ct.ThrowIfCancellationRequested();
+                    var files = EnumerateArchivesRecursivelySafe(level1Dir);
+                    RegisterDirectorySeries(level1Dir, files);
                 }
             }
-            catch (Exception ex)
+            else if (normalizedDepth == 2)
             {
-                _logger.LogWarning(ex, "Failed to enumerate subdirectories in {Root}", rootFull);
-            }
-
-            while (dirsToVisit.Count > 0)
-            {
-                ct.ThrowIfCancellationRequested();
-                var dir = dirsToVisit.Dequeue();
-                var dirName = Path.GetFileName(dir);
-                if (string.IsNullOrWhiteSpace(dirName) || dirName.StartsWith('.') || dirName.Equals("@eaDir", StringComparison.OrdinalIgnoreCase))
+                // Level-2 folders: root / level1 category / level2 series folder
+                foreach (var level1Dir in EnumerateSubdirectoriesSafe(rootFull))
                 {
-                    continue;
+                    ct.ThrowIfCancellationRequested();
+
+                    foreach (var fileInfo in EnumerateDirectArchivesSafe(level1Dir))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        RegisterOneshot(fileInfo);
+                    }
+
+                    foreach (var level2Dir in EnumerateSubdirectoriesSafe(level1Dir))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var files = EnumerateArchivesRecursivelySafe(level2Dir);
+                        RegisterDirectorySeries(level2Dir, files);
+                    }
                 }
-
-                List<FileInfo> comicFiles;
-                try
+            }
+            else
+            {
+                // Auto recursive (depth 0): every directory that directly contains comic archives becomes a Series
+                var dirsToVisit = new Queue<string>(EnumerateSubdirectoriesSafe(rootFull));
+                while (dirsToVisit.Count > 0)
                 {
-                    comicFiles = Directory.EnumerateFiles(dir)
-                        .Where(ArchiveReader.IsSupportedArchive)
-                        .OrderBy(f => f, NaturalSortComparer.Instance)
-                        .Select(f => new FileInfo(f))
-                        .ToList();
+                    ct.ThrowIfCancellationRequested();
+                    var dir = dirsToVisit.Dequeue();
 
-                    foreach (var subDir in Directory.EnumerateDirectories(dir))
+                    var comicFiles = EnumerateDirectArchivesSafe(dir);
+                    foreach (var subDir in EnumerateSubdirectoriesSafe(dir))
                     {
                         dirsToVisit.Enqueue(subDir);
                     }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Failed to scan directory {Dir}", dir);
-                    continue;
-                }
 
-                if (comicFiles.Count == 0)
-                {
-                    continue;
+                    RegisterDirectorySeries(dir, comicFiles);
                 }
-
-                var dirInfo = new DirectoryInfo(dir);
-                var seriesId = KomgaDb.StableId($"series:{libraryId}:{dirInfo.FullName.ToLowerInvariant()}");
-                activeSeriesIds.Add(seriesId);
-
-                existingSeries.TryGetValue(seriesId, out var prevSeries);
-                var seriesRow = ProcessSeriesAndBooks(
-                    libraryId,
-                    seriesId,
-                    dirInfo.Name,
-                    dirInfo.FullName,
-                    oneshot: false,
-                    comicFiles,
-                    prevSeries,
-                    existingBooks,
-                    activeBookIds,
-                    forceAnalyze,
-                    thumbHeight,
-                    ct);
-                _db.UpsertSeries(seriesRow);
             }
         }
 
@@ -288,7 +359,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
         _db.DeleteMissingSeriesForLibrary(libraryId, activeSeriesIds);
 
         _sse.Publish("LibraryChanged", new { libraryId });
-        _logger.LogInformation("Finished scanning Komga Books library {Name}: {Series} series, {Books} books",
+        _logger.LogInformation("Finished scanning Komga library {Name}: {Series} series, {Books} books",
             libraryName, activeSeriesIds.Count, activeBookIds.Count);
 
         return Task.CompletedTask;

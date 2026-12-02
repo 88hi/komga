@@ -55,12 +55,14 @@ public partial class KomgaMiddleware
             return;
         }
 
-        // Serve sidebar metadata endpoint without requiring auth
+        // Serve sidebar/nav entry metadata endpoint without requiring auth
         if (string.Equals(path, "/komga/api/plugin/sidebar-meta", StringComparison.OrdinalIgnoreCase))
         {
-            var label = Plugin.Instance?.Configuration.SidebarLabel ?? "漫画 / Komga";
+            var cfg = Plugin.Instance?.Configuration;
+            var label = cfg?.SidebarLabel ?? "漫画 / Komga";
+            var placement = cfg?.EntryPlacement ?? "right";
             context.Response.ContentType = "application/json; charset=utf-8";
-            await context.Response.WriteAsync(JsonSerializer.Serialize(new { label })).ConfigureAwait(false);
+            await context.Response.WriteAsync(JsonSerializer.Serialize(new { label, placement })).ConfigureAwait(false);
             return;
         }
 

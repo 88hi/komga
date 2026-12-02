@@ -108,7 +108,9 @@ public class KomgaDb
                 name TEXT NOT NULL,
                 root TEXT NOT NULL,
                 roots_json TEXT NOT NULL,
-                unavailable INTEGER NOT NULL DEFAULT 0
+                unavailable INTEGER NOT NULL DEFAULT 0,
+                scan_depth INTEGER NOT NULL DEFAULT 1,
+                sort_order INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS series (
@@ -221,6 +223,33 @@ public class KomgaDb
             );
             """;
         cmd.ExecuteNonQuery();
+
+        EnsureLibrariesColumns(conn);
+    }
+
+    private static void EnsureLibrariesColumns(SqliteConnection conn)
+    {
+        var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var pragma = conn.CreateCommand())
+        {
+            pragma.CommandText = "PRAGMA table_info(libraries)";
+            using var reader = pragma.ExecuteReader();
+            while (reader.Read()) cols.Add(reader.GetString(1));
+        }
+
+        if (!cols.Contains("scan_depth"))
+        {
+            using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE libraries ADD COLUMN scan_depth INTEGER NOT NULL DEFAULT 1";
+            alter.ExecuteNonQuery();
+        }
+
+        if (!cols.Contains("sort_order"))
+        {
+            using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE libraries ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0";
+            alter.ExecuteNonQuery();
+        }
     }
 
     private static string ToIso(DateTime dt) => dt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
@@ -232,30 +261,35 @@ public class KomgaDb
 
     // ─── Libraries ──────────────────────────────────────────────────────────
 
+    public static List<string> NormalizeRoots(string? singleRoot, IEnumerable<string>? multiRoots)
+    {
+        var raw = new List<string>();
+        if (multiRoots is not null)
+        {
+            raw.AddRange(multiRoots.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()));
+        }
+        if (!string.IsNullOrWhiteSpace(singleRoot))
+        {
+            var trimmed = singleRoot.Trim();
+            if (!raw.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+            {
+                raw.Insert(0, trimmed);
+            }
+        }
+        return raw.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public static int NormalizeScanDepth(int? depth) => depth switch
+    {
+        0 => 0,
+        2 => 2,
+        _ => 1,
+    };
+
     public void SyncLibraries(IReadOnlyList<(string Id, string Name, List<string> Roots)> libraries)
     {
         using var conn = OpenConnection();
         using var tx = conn.BeginTransaction();
-
-        var existingIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using (var readCmd = conn.CreateCommand())
-        {
-            readCmd.Transaction = tx;
-            readCmd.CommandText = "SELECT id FROM libraries";
-            using var reader = readCmd.ExecuteReader();
-            while (reader.Read()) existingIds.Add(reader.GetString(0));
-        }
-
-        var incomingIds = libraries.Select(l => l.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var removedId in existingIds.Where(id => !incomingIds.Contains(id)))
-        {
-            using var delCmd = conn.CreateCommand();
-            delCmd.Transaction = tx;
-            delCmd.CommandText = "DELETE FROM libraries WHERE id = $id";
-            delCmd.Parameters.AddWithValue("$id", removedId);
-            delCmd.ExecuteNonQuery();
-        }
 
         foreach (var lib in libraries)
         {
@@ -264,8 +298,8 @@ public class KomgaDb
             using var upCmd = conn.CreateCommand();
             upCmd.Transaction = tx;
             upCmd.CommandText = """
-                INSERT INTO libraries (id, name, root, roots_json, unavailable)
-                VALUES ($id, $name, $root, $rootsJson, $unavailable)
+                INSERT INTO libraries (id, name, root, roots_json, unavailable, scan_depth, sort_order)
+                VALUES ($id, $name, $root, $rootsJson, $unavailable, 1, 0)
                 ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     root = excluded.root,
@@ -283,22 +317,172 @@ public class KomgaDb
         tx.Commit();
     }
 
+    public LibraryDto CreateLibrary(string name, List<string> roots, int scanDepth = 1, string? customId = null)
+    {
+        var normalizedRoots = NormalizeRoots(null, roots);
+        var normalizedDepth = NormalizeScanDepth(scanDepth);
+        var primaryRoot = normalizedRoots.FirstOrDefault() ?? string.Empty;
+        var unavailable = normalizedRoots.Count == 0 || normalizedRoots.All(r => !Directory.Exists(r));
+        var id = string.IsNullOrWhiteSpace(customId) ? Guid.NewGuid().ToString("N")[..16] : customId;
+
+        using var conn = OpenConnection();
+        int nextOrder;
+        using (var ordCmd = conn.CreateCommand())
+        {
+            ordCmd.CommandText = "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM libraries";
+            nextOrder = Convert.ToInt32(ordCmd.ExecuteScalar() ?? 0, CultureInfo.InvariantCulture);
+        }
+
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO libraries (id, name, root, roots_json, unavailable, scan_depth, sort_order)
+            VALUES ($id, $name, $root, $rootsJson, $unavailable, $scanDepth, $sortOrder)
+            """;
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$name", name.Trim());
+        cmd.Parameters.AddWithValue("$root", primaryRoot);
+        cmd.Parameters.AddWithValue("$rootsJson", JsonSerializer.Serialize(normalizedRoots, JsonOptions));
+        cmd.Parameters.AddWithValue("$unavailable", unavailable ? 1 : 0);
+        cmd.Parameters.AddWithValue("$scanDepth", normalizedDepth);
+        cmd.Parameters.AddWithValue("$sortOrder", nextOrder);
+        cmd.ExecuteNonQuery();
+
+        return GetLibraryById(id)!.Value.Dto;
+    }
+
+    public LibraryDto? UpdateLibrary(string id, string? name, List<string>? roots, int? scanDepth)
+    {
+        var existing = GetLibraryById(id);
+        if (existing is null) return null;
+
+        var newName = string.IsNullOrWhiteSpace(name) ? existing.Value.Dto.Name : name.Trim();
+        var newRoots = roots is not null ? NormalizeRoots(null, roots) : existing.Value.Roots;
+        var newDepth = scanDepth.HasValue ? NormalizeScanDepth(scanDepth) : existing.Value.Dto.ScanDepth;
+        var primaryRoot = newRoots.FirstOrDefault() ?? string.Empty;
+        var unavailable = newRoots.Count == 0 || newRoots.All(r => !Directory.Exists(r));
+
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE libraries
+            SET name = $name,
+                root = $root,
+                roots_json = $rootsJson,
+                unavailable = $unavailable,
+                scan_depth = $scanDepth
+            WHERE id = $id
+            """;
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$name", newName);
+        cmd.Parameters.AddWithValue("$root", primaryRoot);
+        cmd.Parameters.AddWithValue("$rootsJson", JsonSerializer.Serialize(newRoots, JsonOptions));
+        cmd.Parameters.AddWithValue("$unavailable", unavailable ? 1 : 0);
+        cmd.Parameters.AddWithValue("$scanDepth", newDepth);
+        cmd.ExecuteNonQuery();
+
+        return GetLibraryById(id)?.Dto;
+    }
+
+    public bool DeleteLibrary(string id)
+    {
+        using var conn = OpenConnection();
+        var thumbFilesToDelete = new List<string>();
+        var ownerIds = new List<string>();
+
+        using (var q = conn.CreateCommand())
+        {
+            q.CommandText = """
+                SELECT id FROM series WHERE library_id = $libId
+                UNION ALL
+                SELECT id FROM books WHERE library_id = $libId
+                """;
+            q.Parameters.AddWithValue("$libId", id);
+            using var reader = q.ExecuteReader();
+            while (reader.Read()) ownerIds.Add(reader.GetString(0));
+        }
+
+        if (ownerIds.Count > 0)
+        {
+            using var tCmd = conn.CreateCommand();
+            var placeholders = string.Join(",", ownerIds.Select((_, idx) => $"$o{idx}"));
+            tCmd.CommandText = $"SELECT id, file_path FROM thumbnails WHERE owner_id IN ({placeholders})";
+            for (var i = 0; i < ownerIds.Count; i++) tCmd.Parameters.AddWithValue($"$o{i}", ownerIds[i]);
+            var thumbIds = new List<string>();
+            using (var r = tCmd.ExecuteReader())
+            {
+                while (r.Read())
+                {
+                    thumbIds.Add(r.GetString(0));
+                    thumbFilesToDelete.Add(r.GetString(1));
+                }
+            }
+
+            if (thumbIds.Count > 0)
+            {
+                using var dtCmd = conn.CreateCommand();
+                var tp = string.Join(",", thumbIds.Select((_, idx) => $"$t{idx}"));
+                dtCmd.CommandText = $"DELETE FROM thumbnails WHERE id IN ({tp})";
+                for (var i = 0; i < thumbIds.Count; i++) dtCmd.Parameters.AddWithValue($"$t{i}", thumbIds[i]);
+                dtCmd.ExecuteNonQuery();
+            }
+        }
+
+        using var delCmd = conn.CreateCommand();
+        delCmd.CommandText = "DELETE FROM libraries WHERE id = $id";
+        delCmd.Parameters.AddWithValue("$id", id);
+        var affected = delCmd.ExecuteNonQuery();
+
+        foreach (var f in thumbFilesToDelete)
+        {
+            try
+            {
+                if (File.Exists(f)) File.Delete(f);
+            }
+            catch
+            {
+            }
+        }
+
+        return affected > 0;
+    }
+
+    public void ReorderLibraries(IReadOnlyList<string> orderedIds)
+    {
+        using var conn = OpenConnection();
+        using var tx = conn.BeginTransaction();
+        for (var i = 0; i < orderedIds.Count; i++)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE libraries SET sort_order = $order WHERE id = $id";
+            cmd.Parameters.AddWithValue("$order", i);
+            cmd.Parameters.AddWithValue("$id", orderedIds[i]);
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
     public List<(LibraryDto Dto, List<string> Roots)> GetLibraries()
     {
         var result = new List<(LibraryDto, List<string>)>();
         using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, name, root, roots_json, unavailable FROM libraries ORDER BY name COLLATE NOCASE";
+        cmd.CommandText = "SELECT id, name, root, roots_json, unavailable, scan_depth FROM libraries ORDER BY sort_order ASC, name COLLATE NOCASE ASC";
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
             var roots = JsonSerializer.Deserialize<List<string>>(reader.GetString(3), JsonOptions) ?? new List<string>();
+            var primaryRoot = reader.GetString(2);
+            if (roots.Count == 0 && !string.IsNullOrWhiteSpace(primaryRoot)) roots.Add(primaryRoot);
+            var unavailable = roots.Count == 0 || roots.All(r => !Directory.Exists(r));
             var dto = new LibraryDto
             {
                 Id = reader.GetString(0),
                 Name = reader.GetString(1),
-                Root = reader.GetString(2),
-                Unavailable = reader.GetInt32(4) != 0,
+                Root = primaryRoot,
+                Roots = roots,
+                ScanDepth = reader.GetInt32(5),
+                Unavailable = unavailable,
             };
             result.Add((dto, roots));
         }
@@ -310,18 +494,23 @@ public class KomgaDb
     {
         using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, name, root, roots_json, unavailable FROM libraries WHERE id = $id";
+        cmd.CommandText = "SELECT id, name, root, roots_json, unavailable, scan_depth FROM libraries WHERE id = $id";
         cmd.Parameters.AddWithValue("$id", id);
         using var reader = cmd.ExecuteReader();
         if (!reader.Read()) return null;
 
         var roots = JsonSerializer.Deserialize<List<string>>(reader.GetString(3), JsonOptions) ?? new List<string>();
+        var primaryRoot = reader.GetString(2);
+        if (roots.Count == 0 && !string.IsNullOrWhiteSpace(primaryRoot)) roots.Add(primaryRoot);
+        var unavailable = roots.Count == 0 || roots.All(r => !Directory.Exists(r));
         var dto = new LibraryDto
         {
             Id = reader.GetString(0),
             Name = reader.GetString(1),
-            Root = reader.GetString(2),
-            Unavailable = reader.GetInt32(4) != 0,
+            Root = primaryRoot,
+            Roots = roots,
+            ScanDepth = reader.GetInt32(5),
+            Unavailable = unavailable,
         };
         return (dto, roots);
     }

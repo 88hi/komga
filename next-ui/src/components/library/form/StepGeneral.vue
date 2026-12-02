@@ -17,6 +17,31 @@
       </v-col>
     </v-row>
 
+    <v-row>
+      <v-col>
+        <v-select
+          v-model="scanDepth"
+          :items="scanDepthOptions"
+          :label="
+            $formatMessage({
+              description: 'Form add/edit library: General - folder depth mode',
+              defaultMessage: 'Book Folder Level',
+              id: 'kM1Ok1',
+            })
+          "
+          :hint="
+            $formatMessage({
+              description: 'Form add/edit library: General - folder depth hint',
+              defaultMessage:
+                'Level 1: Root / Series / files; Level 2: Root / Category / Series / files',
+              id: 'yYxJIV',
+            })
+          "
+          persistent-hint
+        />
+      </v-col>
+    </v-row>
+
     <v-row
       class="align-baseline"
       density="comfortable"
@@ -46,6 +71,39 @@
             })
           "
         />
+      </v-col>
+      <v-col
+        v-if="model.root"
+        cols="auto"
+      >
+        <v-btn
+          variant="tonal"
+          prepend-icon="i-mdi:plus"
+          :text="
+            $formatMessage({
+              description: 'Form add/edit library: General - add folder to list',
+              defaultMessage: 'Add',
+              id: 'BbpcFN',
+            })
+          "
+          @click="addRootPath(model.root)"
+        />
+      </v-col>
+    </v-row>
+
+    <v-row v-if="extraRoots.length > 0">
+      <v-col>
+        <div class="d-flex flex-wrap ga-2">
+          <v-chip
+            v-for="r in extraRoots"
+            :key="r"
+            closable
+            size="small"
+            @click:close="removeRootPath(r)"
+          >
+            {{ r }}
+          </v-chip>
+        </div>
       </v-col>
     </v-row>
 
@@ -80,7 +138,7 @@
   </v-container>
 
   <DialogConfirmEdit
-    v-model:record="model.root"
+    v-model:record="pickedPath"
     :title="
       $formatMessage({
         description: 'Form add/edit library: General - root directory selection dialog title',
@@ -101,7 +159,7 @@
     scrollable
     :fullscreen="display.xs.value"
     :activator="`#${id}`"
-    @update:record="(val) => (model.root = val as string)"
+    @update:record="onDirectoryPicked"
   >
     <template #text="{ proxyModel }">
       <RemoteFileList v-model="proxyModel.value as string" />
@@ -111,22 +169,103 @@
 
 <script setup lang="ts">
 import RemoteFileList from '@/components/RemoteFileList.vue'
-import { useDisplay } from 'vuetify'
-import { useRules } from 'vuetify'
+import { useDisplay, useRules } from 'vuetify'
+import { useIntl } from 'vue-intl'
 import type { LibraryCreationDto } from '@/generated/openapi'
 import { VTextField } from 'vuetify/components'
 
 const display = useDisplay()
 const rules = useRules()
+const intl = useIntl()
 
 const id = useId()
 
 const fieldNameRef = ref<InstanceType<typeof VTextField> | null>(null)
 const fieldRootRef = ref<InstanceType<typeof VTextField> | null>(null)
 
-type LibraryCreationGeneral = Pick<LibraryCreationDto, 'name' | 'root'>
+type LibraryCreationGeneral = Pick<LibraryCreationDto, 'name' | 'root'> & {
+  roots?: string[]
+  scanDepth?: number
+}
 
 const model = defineModel<LibraryCreationGeneral>({ required: true })
+
+const pickedPath = computed({
+  get: () => model.value.root,
+  set: (val: string) => {
+    model.value.root = val
+  },
+})
+
+const scanDepth = computed({
+  get: () => model.value.scanDepth ?? 1,
+  set: (val: number) => {
+    model.value.scanDepth = val
+  },
+})
+
+const scanDepthOptions = computed(() => [
+  {
+    value: 1,
+    title: intl.formatMessage({
+      description: 'Library folder depth level 1',
+      defaultMessage: 'Level 1 folder (Root / Series / files)',
+      id: 'S63snj',
+    }),
+  },
+  {
+    value: 2,
+    title: intl.formatMessage({
+      description: 'Library folder depth level 2',
+      defaultMessage: 'Level 2 folder (Root / Category / Series / files)',
+      id: 'I7rZNP',
+    }),
+  },
+  {
+    value: 0,
+    title: intl.formatMessage({
+      description: 'Library folder depth auto',
+      defaultMessage: 'Auto recursive (all folders with comics)',
+      id: 'hZ5t3G',
+    }),
+  },
+])
+
+const extraRoots = computed(() => {
+  const list = model.value.roots ?? (model.value.root ? [model.value.root] : [])
+  return list.filter((p) => Boolean(p))
+})
+
+function addRootPath(path: unknown) {
+  if (typeof path !== 'string') return
+  const trimmed = path.trim()
+  if (!trimmed) return
+  if (!model.value.root) {
+    model.value.root = trimmed
+  }
+  const existing = model.value.roots ?? (model.value.root ? [model.value.root] : [])
+  if (!existing.includes(trimmed)) {
+    model.value.roots = [...existing, trimmed]
+  }
+}
+
+function removeRootPath(path: string) {
+  const remaining = extraRoots.value.filter((r) => r !== path)
+  model.value.roots = remaining
+  if (model.value.root === path) {
+    model.value.root = remaining[0] ?? ''
+  }
+}
+
+function onDirectoryPicked(val: unknown) {
+  if (typeof val !== 'string' || !val.trim()) return
+  const trimmed = val.trim()
+  if (!model.value.root) {
+    model.value.root = trimmed
+  }
+  addRootPath(trimmed)
+  model.value.root = trimmed
+}
 
 const emit = defineEmits<{
   'update:errorCount': [errorCount: number]

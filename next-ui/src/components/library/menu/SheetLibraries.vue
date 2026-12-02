@@ -24,7 +24,7 @@ defineProps<{
   activator: string | Element
 }>()
 
-const main = [LibrariesAction.Reorder] as LibrariesAction[]
+const main = [LibrariesAction.Add, LibrariesAction.Reorder] as LibrariesAction[]
 const management = [LibrariesAction.ScanAll, LibrariesAction.EmptyTrashAll] as LibrariesAction[]
 
 function afterClick() {

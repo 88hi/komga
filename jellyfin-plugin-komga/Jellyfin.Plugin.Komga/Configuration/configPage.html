@@ -5,7 +5,7 @@
     <title>Komga 漫画插件设置</title>
 </head>
 <body>
-    <div id="KomgaConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+    <div id="KomgaConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox,emby-select">
         <div data-role="content">
             <div class="content-primary">
                 <form id="KomgaConfigForm">
@@ -14,19 +14,35 @@
                     </div>
 
                     <div class="verticalSection">
-                        <p>本插件自动读取 Jellyfin 中所有 <strong>书籍（Books）</strong> 类型的媒体库，支持 CBZ / ZIP / CBR / RAR 格式扫描、ComicInfo.xml 元数据、合集（Collections）、阅读列表（ReadLists）及页码级阅读进度。</p>
+                        <p>支持自定义多个<strong>漫画库 / 栏目分类</strong>（如「国漫」「日漫」「韩漫」），可自由选择磁盘下的一级或二级书籍文件夹；默认<strong>不再自动导入</strong> Jellyfin 书籍媒体库。</p>
                     </div>
 
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label class="emby-checkbox-label">
                             <input id="chkInjectSidebar" type="checkbox" is="emby-checkbox" />
-                            <span>在 Jellyfin 左侧导航栏注入漫画入口</span>
+                            <span>在 Jellyfin 界面注入漫画入口</span>
                         </label>
                     </div>
 
+                    <div class="selectContainer">
+                        <label class="selectLabel" for="selEntryPlacement">漫画入口显示位置</label>
+                        <select is="emby-select" id="selEntryPlacement" class="emby-select-withcolor emby-select">
+                            <option value="right">右侧导航栏（顶部最右侧 + 右上角菜单）</option>
+                            <option value="right-dock">右侧导航栏 + 屏幕右侧边缘悬浮栏</option>
+                            <option value="left">左侧导航栏（旧版样式）</option>
+                        </select>
+                    </div>
+
                     <div class="inputContainer">
-                        <label class="inputLabel inputLabelUnfocused" for="txtSidebarLabel">侧边栏菜单名称</label>
+                        <label class="inputLabel inputLabelUnfocused" for="txtSidebarLabel">入口显示名称</label>
                         <input id="txtSidebarLabel" type="text" is="emby-input" />
+                    </div>
+
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="chkAutoSyncBooks" type="checkbox" is="emby-checkbox" />
+                            <span>自动添加 Jellyfin「书籍」媒体库（关闭后仅管理下方自定义栏目）</span>
+                        </label>
                     </div>
 
                     <div class="checkboxContainer checkboxContainer-withDescription">
@@ -43,83 +59,442 @@
 
                     <div>
                         <button is="emby-button" type="submit" class="raised button-submit block emby-button">
-                            <span>保存设置</span>
+                            <span>保存插件设置</span>
                         </button>
                     </div>
                 </form>
 
-                <div class="verticalSection" style="margin-top: 2em;">
-                    <h3>状态与操作</h3>
-                    <p id="komgaStatusText">正在加载状态...</p>
-                    <div style="display: flex; gap: 12px; flex-wrap: wrap;">
-                        <button id="btnRescanAll" is="emby-button" type="button" class="raised emby-button">
-                            <span>立即扫描全部 Books 媒体库</span>
+                <!-- 库与栏目分类管理 -->
+                <div class="verticalSection" style="margin-top: 2.5em;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:12px;">
+                        <h3 style="margin:0;">库与栏目分类管理</h3>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                            <button id="btnAddLibrary" is="emby-button" type="button" class="raised button-submit emby-button">
+                                <span>+ 新增库 / 栏目</span>
+                            </button>
+                            <button id="btnRescanAll" is="emby-button" type="button" class="raised emby-button">
+                                <span>立即扫描全部栏目</span>
+                            </button>
+                            <a href="/komga/" target="_blank" is="emby-linkbutton" class="raised emby-button">
+                                <span>打开 Komga 书架</span>
+                            </a>
+                        </div>
+                    </div>
+
+                    <p id="komgaStatusText" style="opacity:0.85;">正在加载栏目信息...</p>
+
+                    <div id="komgaLibrariesList" style="display:flex;flex-direction:column;gap:10px;margin-top:12px;"></div>
+                </div>
+
+                <!-- 新增 / 编辑栏目面板 -->
+                <div id="komgaLibEditor" style="display:none;margin-top:20px;padding:16px;border-radius:8px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.14);">
+                    <h3 id="komgaLibEditorTitle" style="margin-top:0;">新增库 / 栏目</h3>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel" for="txtLibName">栏目名称（如：国漫 / 日漫 / 韩漫）</label>
+                        <input id="txtLibName" type="text" is="emby-input" placeholder="输入栏目或库名称" />
+                    </div>
+
+                    <div class="selectContainer">
+                        <label class="selectLabel" for="selLibScanDepth">书籍文件夹扫描层级</label>
+                        <select is="emby-select" id="selLibScanDepth" class="emby-select-withcolor emby-select">
+                            <option value="1">一级书籍文件夹（所选目录下的第 1 级子文件夹作为漫画系列）</option>
+                            <option value="2">二级书籍文件夹（所选目录 / 一级分类 / 第 2 级子文件夹作为漫画系列）</option>
+                            <option value="0">自动递归（兼容任意层级的末级文件夹）</option>
+                        </select>
+                    </div>
+
+                    <div style="margin:12px 0;">
+                        <div style="font-weight:500;margin-bottom:6px;">已选书籍文件夹：</div>
+                        <div id="komgaSelectedRoots" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;"></div>
+                        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                            <input id="txtManualRoot" type="text" placeholder="可直接输入路径，例如 E:\漫画\日漫 或点击下方浏览" style="flex:1;min-width:260px;padding:8px 10px;border-radius:4px;border:1px solid rgba(255,255,255,0.25);background:rgba(0,0,0,0.25);color:inherit;" />
+                            <button id="btnAddManualRoot" type="button" is="emby-button" class="raised emby-button">
+                                <span>+ 添加路径</span>
+                            </button>
+                            <button id="btnToggleBrowser" type="button" is="emby-button" class="raised emby-button">
+                                <span>浏览文件夹</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="komgaDirBrowser" style="display:none;margin-top:10px;padding:12px;border-radius:6px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.12);">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                            <span id="komgaBrowserCurrentPath" style="font-family:monospace;font-size:0.9em;opacity:0.9;">磁盘根目录</span>
+                            <div style="display:flex;gap:6px;">
+                                <button id="btnBrowserUp" type="button" is="emby-button" class="raised emby-button">
+                                    <span>↑ 返回上一级</span>
+                                </button>
+                                <button id="btnBrowserSelectCurrent" type="button" is="emby-button" class="raised button-submit emby-button">
+                                    <span>+ 选用当前目录</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div id="komgaBrowserEntries" style="max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;"></div>
+                    </div>
+
+                    <div style="display:flex;gap:10px;margin-top:16px;">
+                        <button id="btnSaveLib" type="button" is="emby-button" class="raised button-submit emby-button">
+                            <span>保存栏目并扫描</span>
                         </button>
-                        <a href="/komga/" target="_blank" is="emby-linkbutton" class="raised emby-button">
-                            <span>在新标签页打开 Komga</span>
-                        </a>
+                        <button id="btnCancelLib" type="button" is="emby-button" class="raised emby-button">
+                            <span>取消</span>
+                        </button>
                     </div>
                 </div>
             </div>
         </div>
 
         <script type="text/javascript">
-            var KomgaConfig = {
-                pluginUniqueId: '8f4a7e3b-5c2d-4e9a-9f1b-6d2c3a4e5f01'
-            };
+            (function () {
+                var KomgaConfig = {
+                    pluginUniqueId: '8f4a7e3b-5c2d-4e9a-9f1b-6d2c3a4e5f01',
+                    libraries: [],
+                    editingId: null,
+                    editingRoots: [],
+                    browserCurrent: '',
+                    browserParent: null
+                };
 
-            function loadKomgaStatus() {
-                ApiClient.fetch({
-                    url: ApiClient.getUrl('komga/api/plugin/status'),
-                    type: 'GET',
-                    dataType: 'json'
-                }).then(function (data) {
-                    document.getElementById('komgaStatusText').textContent =
-                        '已索引书库: ' + data.librariesCount +
-                        ' | 系列: ' + data.seriesCount +
-                        ' | 漫画书: ' + data.booksCount +
-                        (data.scanning ? ' (正在扫描中...)' : '');
-                }).catch(function () {
-                    document.getElementById('komgaStatusText').textContent = '无法获取插件状态。';
+                function apiJson(path, method, body) {
+                    return ApiClient.fetch({
+                        url: ApiClient.getUrl(path),
+                        type: method || 'GET',
+                        contentType: body !== undefined ? 'application/json' : undefined,
+                        data: body !== undefined ? JSON.stringify(body) : undefined,
+                        dataType: 'json'
+                    });
+                }
+
+                function apiSend(path, method, body) {
+                    return ApiClient.fetch({
+                        url: ApiClient.getUrl(path),
+                        type: method || 'POST',
+                        contentType: body !== undefined ? 'application/json' : undefined,
+                        data: body !== undefined ? JSON.stringify(body) : undefined
+                    });
+                }
+
+                function depthText(d) {
+                    if (d === 2) return '二级书籍文件夹';
+                    if (d === 0) return '自动递归识别';
+                    return '一级书籍文件夹';
+                }
+
+                function loadKomgaStatusAndLibraries() {
+                    Promise.all([
+                        apiJson('komga/api/plugin/status', 'GET'),
+                        apiJson('komga/api/v1/libraries', 'GET')
+                    ]).then(function (results) {
+                        var status = results[0] || {};
+                        KomgaConfig.libraries = results[1] || [];
+
+                        document.getElementById('komgaStatusText').textContent =
+                            '已配置栏目: ' + (status.librariesCount || 0) +
+                            ' | 系列: ' + (status.seriesCount || 0) +
+                            ' | 漫画书: ' + (status.booksCount || 0) +
+                            (status.scanning ? ' (正在后台扫描中...)' : '');
+
+                        renderLibrariesList();
+                    }).catch(function () {
+                        document.getElementById('komgaStatusText').textContent = '无法获取栏目状态，请确认插件已正常运行。';
+                    });
+                }
+
+                function renderLibrariesList() {
+                    var container = document.getElementById('komgaLibrariesList');
+                    container.innerHTML = '';
+
+                    if (!KomgaConfig.libraries.length) {
+                        var empty = document.createElement('div');
+                        empty.style.cssText = 'padding:16px;border-radius:6px;background:rgba(255,255,255,0.03);border:1px dashed rgba(255,255,255,0.2);opacity:0.85;';
+                        empty.textContent = '当前没有任何漫画库 / 栏目分类。请点击右上角「+ 新增库 / 栏目」，选择一级或二级书籍文件夹。';
+                        container.appendChild(empty);
+                        return;
+                    }
+
+                    KomgaConfig.libraries.forEach(function (lib, idx) {
+                        var card = document.createElement('div');
+                        card.style.cssText = 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:12px 14px;border-radius:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);';
+
+                        var info = document.createElement('div');
+                        info.style.cssText = 'flex:1;min-width:240px;';
+
+                        var title = document.createElement('div');
+                        title.style.cssText = 'font-weight:600;font-size:1.05em;margin-bottom:4px;';
+                        title.textContent = lib.name + '  [' + depthText(lib.scanDepth) + ']';
+                        if (lib.unavailable) {
+                            title.textContent += '  (路径不可用)';
+                        }
+
+                        var paths = document.createElement('div');
+                        paths.style.cssText = 'font-family:monospace;font-size:0.85em;opacity:0.8;word-break:break-all;';
+                        var rootList = (lib.roots && lib.roots.length) ? lib.roots : (lib.root ? [lib.root] : []);
+                        paths.textContent = rootList.join(' ; ');
+
+                        info.appendChild(title);
+                        info.appendChild(paths);
+
+                        var btns = document.createElement('div');
+                        btns.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
+
+                        function makeBtn(text, handler, danger) {
+                            var b = document.createElement('button');
+                            b.type = 'button';
+                            b.textContent = text;
+                            b.className = 'raised emby-button';
+                            b.style.cssText = 'padding:5px 10px;border-radius:4px;cursor:pointer;' +
+                                (danger ? 'background:#8b2635;color:#fff;' : '');
+                            b.addEventListener('click', handler);
+                            return b;
+                        }
+
+                        if (idx > 0) {
+                            btns.appendChild(makeBtn('上移', function () { moveLibrary(idx, -1); }));
+                        }
+                        if (idx < KomgaConfig.libraries.length - 1) {
+                            btns.appendChild(makeBtn('下移', function () { moveLibrary(idx, 1); }));
+                        }
+                        btns.appendChild(makeBtn('扫描', function () {
+                            apiSend('komga/api/v1/libraries/' + encodeURIComponent(lib.id) + '/scan', 'POST').then(function () {
+                                Dashboard.alert('已触发扫描栏目：' + lib.name);
+                                setTimeout(loadKomgaStatusAndLibraries, 1500);
+                            });
+                        }));
+                        btns.appendChild(makeBtn('编辑', function () {
+                            openEditor(lib);
+                        }));
+                        btns.appendChild(makeBtn('删除', function () {
+                            if (!confirm('确定删除栏目「' + lib.name + '」及其索引数据吗？（不会删除磁盘原始漫画文件）')) return;
+                            apiSend('komga/api/v1/libraries/' + encodeURIComponent(lib.id), 'DELETE').then(function () {
+                                loadKomgaStatusAndLibraries();
+                            });
+                        }, true));
+
+                        card.appendChild(info);
+                        card.appendChild(btns);
+                        container.appendChild(card);
+                    });
+                }
+
+                function moveLibrary(index, delta) {
+                    var target = index + delta;
+                    if (target < 0 || target >= KomgaConfig.libraries.length) return;
+                    var ids = KomgaConfig.libraries.map(function (l) { return l.id; });
+                    var tmp = ids[index];
+                    ids[index] = ids[target];
+                    ids[target] = tmp;
+                    apiSend('komga/api/plugin/libraries/reorder', 'POST', { libraryIds: ids }).then(function () {
+                        loadKomgaStatusAndLibraries();
+                    });
+                }
+
+                function openEditor(lib) {
+                    KomgaConfig.editingId = lib ? lib.id : null;
+                    KomgaConfig.editingRoots = lib
+                        ? ((lib.roots && lib.roots.length) ? lib.roots.slice() : (lib.root ? [lib.root] : []))
+                        : [];
+
+                    document.getElementById('komgaLibEditorTitle').textContent = lib ? ('编辑栏目：' + lib.name) : '新增库 / 栏目分类';
+                    document.getElementById('txtLibName').value = lib ? lib.name : '';
+                    document.getElementById('selLibScanDepth').value = String(lib && typeof lib.scanDepth === 'number' ? lib.scanDepth : 1);
+                    document.getElementById('txtManualRoot').value = '';
+                    document.getElementById('komgaDirBrowser').style.display = 'none';
+                    document.getElementById('komgaLibEditor').style.display = 'block';
+                    renderSelectedRoots();
+                }
+
+                function renderSelectedRoots() {
+                    var box = document.getElementById('komgaSelectedRoots');
+                    box.innerHTML = '';
+                    if (!KomgaConfig.editingRoots.length) {
+                        var tip = document.createElement('span');
+                        tip.style.opacity = '0.7';
+                        tip.textContent = '暂未选择文件夹';
+                        box.appendChild(tip);
+                        return;
+                    }
+
+                    KomgaConfig.editingRoots.forEach(function (p, i) {
+                        var chip = document.createElement('span');
+                        chip.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,0.12);font-family:monospace;font-size:0.88em;';
+                        var txt = document.createElement('span');
+                        txt.textContent = p;
+                        var rm = document.createElement('button');
+                        rm.type = 'button';
+                        rm.textContent = '×';
+                        rm.style.cssText = 'background:none;border:none;color:#ff8a80;cursor:pointer;font-size:1.1em;line-height:1;';
+                        rm.addEventListener('click', function () {
+                            KomgaConfig.editingRoots.splice(i, 1);
+                            renderSelectedRoots();
+                        });
+                        chip.appendChild(txt);
+                        chip.appendChild(rm);
+                        box.appendChild(chip);
+                    });
+                }
+
+                function addRootPath(p) {
+                    var trimmed = (p || '').trim();
+                    if (!trimmed) return;
+                    if (KomgaConfig.editingRoots.indexOf(trimmed) === -1) {
+                        KomgaConfig.editingRoots.push(trimmed);
+                        renderSelectedRoots();
+                    }
+                }
+
+                function loadDirectory(path) {
+                    apiJson('komga/api/v1/filesystem', 'POST', { path: path || '', showFiles: false }).then(function (data) {
+                        KomgaConfig.browserCurrent = path || '';
+                        KomgaConfig.browserParent = data.parent;
+
+                        document.getElementById('komgaBrowserCurrentPath').textContent = KomgaConfig.browserCurrent || '磁盘根目录';
+                        document.getElementById('btnBrowserUp').disabled = (data.parent === null || data.parent === undefined);
+                        document.getElementById('btnBrowserSelectCurrent').disabled = !KomgaConfig.browserCurrent;
+
+                        var entries = document.getElementById('komgaBrowserEntries');
+                        entries.innerHTML = '';
+
+                        (data.directories || []).forEach(function (dir) {
+                            var row = document.createElement('div');
+                            row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:4px;background:rgba(255,255,255,0.04);';
+
+                            var nameBtn = document.createElement('button');
+                            nameBtn.type = 'button';
+                            nameBtn.textContent = '📁 ' + dir.name;
+                            nameBtn.style.cssText = 'flex:1;text-align:left;background:none;border:none;color:inherit;cursor:pointer;font-size:0.95em;padding:2px 0;';
+                            nameBtn.addEventListener('click', function () {
+                                loadDirectory(dir.path);
+                            });
+
+                            var pickBtn = document.createElement('button');
+                            pickBtn.type = 'button';
+                            pickBtn.textContent = '+ 选用此目录';
+                            pickBtn.style.cssText = 'padding:3px 9px;border-radius:4px;border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.1);color:inherit;cursor:pointer;font-size:0.82em;';
+                            pickBtn.addEventListener('click', function () {
+                                addRootPath(dir.path);
+                                if (!document.getElementById('txtLibName').value.trim()) {
+                                    document.getElementById('txtLibName').value = dir.name.replace(/^[A-Z]:\\\s*/i, '');
+                                }
+                            });
+
+                            row.appendChild(nameBtn);
+                            row.appendChild(pickBtn);
+                            entries.appendChild(row);
+                        });
+                    }).catch(function () {
+                        Dashboard.alert('无法读取目录：' + (path || '根目录'));
+                    });
+                }
+
+                document.querySelector('#KomgaConfigPage').addEventListener('pageshow', function () {
+                    Dashboard.showLoadingMsg();
+                    ApiClient.getPluginConfiguration(KomgaConfig.pluginUniqueId).then(function (config) {
+                        document.getElementById('chkInjectSidebar').checked = config.InjectSidebarEntry !== false;
+                        document.getElementById('selEntryPlacement').value = config.EntryPlacement || 'right';
+                        document.getElementById('txtSidebarLabel').value = config.SidebarLabel || '漫画 / Komga';
+                        document.getElementById('chkAutoSyncBooks').checked = config.AutoSyncJellyfinBooks === true;
+                        document.getElementById('chkSyncOnScan').checked = config.SyncOnJellyfinScan !== false;
+                        document.getElementById('txtThumbHeight').value = config.ThumbnailMaxHeight || 600;
+                        Dashboard.hideLoadingMsg();
+                    });
+                    loadKomgaStatusAndLibraries();
                 });
-            }
 
-            document.querySelector('#KomgaConfigPage').addEventListener('pageshow', function () {
-                Dashboard.showLoadingMsg();
-                ApiClient.getPluginConfiguration(KomgaConfig.pluginUniqueId).then(function (config) {
-                    document.getElementById('chkInjectSidebar').checked = config.InjectSidebarEntry !== false;
-                    document.getElementById('txtSidebarLabel').value = config.SidebarLabel || '漫画 / Komga';
-                    document.getElementById('chkSyncOnScan').checked = config.SyncOnJellyfinScan !== false;
-                    document.getElementById('txtThumbHeight').value = config.ThumbnailMaxHeight || 600;
-                    Dashboard.hideLoadingMsg();
+                document.querySelector('#KomgaConfigForm').addEventListener('submit', function (e) {
+                    e.preventDefault();
+                    Dashboard.showLoadingMsg();
+                    ApiClient.getPluginConfiguration(KomgaConfig.pluginUniqueId).then(function (config) {
+                        config.InjectSidebarEntry = document.getElementById('chkInjectSidebar').checked;
+                        config.EntryPlacement = document.getElementById('selEntryPlacement').value || 'right';
+                        config.SidebarLabel = document.getElementById('txtSidebarLabel').value || '漫画 / Komga';
+                        config.AutoSyncJellyfinBooks = document.getElementById('chkAutoSyncBooks').checked;
+                        config.SyncOnJellyfinScan = document.getElementById('chkSyncOnScan').checked;
+                        config.ThumbnailMaxHeight = parseInt(document.getElementById('txtThumbHeight').value, 10) || 600;
+                        ApiClient.updatePluginConfiguration(KomgaConfig.pluginUniqueId, config).then(function (result) {
+                            Dashboard.processPluginConfigurationUpdateResult(result);
+                        });
+                    });
+                    return false;
                 });
-                loadKomgaStatus();
-            });
 
-            document.querySelector('#KomgaConfigForm').addEventListener('submit', function (e) {
-                e.preventDefault();
-                Dashboard.showLoadingMsg();
-                ApiClient.getPluginConfiguration(KomgaConfig.pluginUniqueId).then(function (config) {
-                    config.InjectSidebarEntry = document.getElementById('chkInjectSidebar').checked;
-                    config.SidebarLabel = document.getElementById('txtSidebarLabel').value || '漫画 / Komga';
-                    config.SyncOnJellyfinScan = document.getElementById('chkSyncOnScan').checked;
-                    config.ThumbnailMaxHeight = parseInt(document.getElementById('txtThumbHeight').value, 10) || 600;
-                    ApiClient.updatePluginConfiguration(KomgaConfig.pluginUniqueId, config).then(function (result) {
-                        Dashboard.processPluginConfigurationUpdateResult(result);
+                document.getElementById('btnAddLibrary').addEventListener('click', function () {
+                    openEditor(null);
+                });
+
+                document.getElementById('btnAddManualRoot').addEventListener('click', function () {
+                    var input = document.getElementById('txtManualRoot');
+                    addRootPath(input.value);
+                    input.value = '';
+                });
+
+                document.getElementById('btnToggleBrowser').addEventListener('click', function () {
+                    var browser = document.getElementById('komgaDirBrowser');
+                    if (browser.style.display === 'none') {
+                        browser.style.display = 'block';
+                        loadDirectory('');
+                    } else {
+                        browser.style.display = 'none';
+                    }
+                });
+
+                document.getElementById('btnBrowserUp').addEventListener('click', function () {
+                    if (KomgaConfig.browserParent !== null && KomgaConfig.browserParent !== undefined) {
+                        loadDirectory(KomgaConfig.browserParent);
+                    }
+                });
+
+                document.getElementById('btnBrowserSelectCurrent').addEventListener('click', function () {
+                    if (KomgaConfig.browserCurrent) {
+                        addRootPath(KomgaConfig.browserCurrent);
+                    }
+                });
+
+                document.getElementById('btnCancelLib').addEventListener('click', function () {
+                    document.getElementById('komgaLibEditor').style.display = 'none';
+                });
+
+                document.getElementById('btnSaveLib').addEventListener('click', function () {
+                    var name = document.getElementById('txtLibName').value.trim();
+                    var scanDepth = parseInt(document.getElementById('selLibScanDepth').value, 10);
+                    if (isNaN(scanDepth)) scanDepth = 1;
+
+                    if (!name) {
+                        Dashboard.alert('请输入栏目名称');
+                        return;
+                    }
+                    if (!KomgaConfig.editingRoots.length) {
+                        Dashboard.alert('请至少选择一个书籍文件夹');
+                        return;
+                    }
+
+                    var payload = {
+                        name: name,
+                        root: KomgaConfig.editingRoots[0],
+                        roots: KomgaConfig.editingRoots,
+                        scanDepth: scanDepth
+                    };
+
+                    var req = KomgaConfig.editingId
+                        ? apiSend('komga/api/v1/libraries/' + encodeURIComponent(KomgaConfig.editingId), 'PATCH', payload)
+                        : apiJson('komga/api/v1/libraries', 'POST', payload);
+
+                    req.then(function () {
+                        document.getElementById('komgaLibEditor').style.display = 'none';
+                        loadKomgaStatusAndLibraries();
+                        setTimeout(loadKomgaStatusAndLibraries, 1800);
+                    }).catch(function () {
+                        Dashboard.alert('保存栏目失败，请检查名称或路径是否有效。');
                     });
                 });
-                return false;
-            });
 
-            document.getElementById('btnRescanAll').addEventListener('click', function () {
-                ApiClient.fetch({
-                    url: ApiClient.getUrl('komga/api/plugin/scan-all'),
-                    type: 'POST'
-                }).then(function () {
-                    Dashboard.alert('已触发扫描任务！');
-                    setTimeout(loadKomgaStatus, 1500);
+                document.getElementById('btnRescanAll').addEventListener('click', function () {
+                    apiSend('komga/api/plugin/scan-all', 'POST').then(function () {
+                        Dashboard.alert('已触发全部栏目扫描！');
+                        setTimeout(loadKomgaStatusAndLibraries, 1500);
+                    });
                 });
-            });
+            })();
         </script>
     </div>
 </body>

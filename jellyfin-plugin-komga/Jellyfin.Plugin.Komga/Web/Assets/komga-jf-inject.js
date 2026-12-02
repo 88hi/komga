@@ -5,9 +5,12 @@
   var NAV_ID = 'komga-jf-nav-item';
   var HEADER_BTN_ID = 'komga-jf-header-btn';
   var DRAWER_ITEM_ID = 'komga-jf-modern-drawer-item';
+  var USER_MENU_ITEM_ID = 'komga-jf-user-menu-item';
+  var RIGHT_RAIL_ID = 'komga-jf-right-rail';
   var CONTAINER_ID = 'komga-jf-frame-container';
   var HASH_ROUTE = '#/komga';
   var label = '漫画 / Komga';
+  var placement = 'right';
 
   try {
     fetch('/komga/api/plugin/sidebar-meta')
@@ -15,11 +18,20 @@
       .then(function (data) {
         if (data && data.label) {
           label = data.label;
-          updateLabels();
         }
+        if (data && data.placement) {
+          placement = data.placement;
+        }
+        updateLabels();
+        injectAll();
       })
       .catch(function () {});
   } catch (e) {}
+
+  function removeEl(id) {
+    var el = document.getElementById(id);
+    if (el) el.remove();
+  }
 
   function updateLabels() {
     var legacyText = document.querySelector('#' + NAV_ID + ' .navMenuOptionText');
@@ -28,6 +40,10 @@
     if (headerText) headerText.textContent = label;
     var drawerText = document.querySelector('#' + DRAWER_ITEM_ID + ' .MuiListItemText-primary');
     if (drawerText) drawerText.textContent = label;
+    var menuText = document.querySelector('#' + USER_MENU_ITEM_ID + ' .MuiListItemText-root');
+    if (menuText) menuText.textContent = label;
+    var railText = document.querySelector('#' + RIGHT_RAIL_ID + ' .komga-jf-rail-label');
+    if (railText) railText.textContent = label;
   }
 
   function isLoggedIn() {
@@ -50,6 +66,12 @@
     return window.location.hash === HASH_ROUTE || window.location.hash.indexOf('#/komga?') === 0;
   }
 
+  function isVideoPlayerRoute() {
+    var h = window.location.hash || '';
+    var p = window.location.pathname || '';
+    return h.indexOf('#/video') === 0 || p.indexOf('/video') >= 0;
+  }
+
   function closeKomgaFrame() {
     var container = document.getElementById(CONTAINER_ID);
     if (container) {
@@ -58,7 +80,7 @@
     var nav = document.getElementById(NAV_ID);
     if (nav) nav.classList.remove('navMenuOption-selected');
     var hdr = document.getElementById(HEADER_BTN_ID);
-    if (hdr) hdr.style.backgroundColor = '';
+    if (hdr) hdr.style.backgroundColor = 'rgba(255,255,255,0.06)';
   }
 
   function openKomgaFrame(updateHash) {
@@ -153,10 +175,11 @@
       'align-items: center',
       'gap: 6px',
       'padding: 6px 12px',
-      'margin-right: 6px',
-      'border: 1px solid rgba(255,255,255,0.18)',
+      'margin-left: 8px',
+      'margin-right: 4px',
+      'border: 1px solid rgba(255,255,255,0.22)',
       'border-radius: 8px',
-      'background: rgba(255,255,255,0.06)',
+      'background: rgba(255,255,255,0.08)',
       'color: inherit',
       'font: inherit',
       'font-size: 0.875rem',
@@ -169,10 +192,10 @@
     btn.querySelector('.komga-jf-btn-label').textContent = label;
 
     btn.addEventListener('mouseenter', function () {
-      btn.style.backgroundColor = 'rgba(255,255,255,0.16)';
+      btn.style.backgroundColor = 'rgba(255,255,255,0.18)';
     });
     btn.addEventListener('mouseleave', function () {
-      btn.style.backgroundColor = isKomgaHash() ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.06)';
+      btn.style.backgroundColor = isKomgaHash() ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.08)';
     });
     btn.addEventListener('click', function (e) {
       e.preventDefault();
@@ -182,11 +205,10 @@
     return btn;
   }
 
-  // 1. Jellyfin 12 Modern Top AppBar (or Classic skinHeader) injection
-  function injectHeaderButton() {
+  // 1. Jellyfin 12 Modern Top-Right AppBar (or Classic skinHeader headerRight) injection at far right
+  function injectRightHeaderButton() {
     if (!isLoggedIn()) {
-      var existing = document.getElementById(HEADER_BTN_ID);
-      if (existing) existing.remove();
+      removeEl(HEADER_BTN_ID);
       return;
     }
     if (document.getElementById(HEADER_BTN_ID)) return;
@@ -194,25 +216,112 @@
     var toolbar = document.querySelector('header.MuiAppBar-root .MuiToolbar-root, header .MuiToolbar-root');
     if (toolbar && toolbar.children && toolbar.children.length > 0) {
       var btn = createHeaderButton();
-      var children = toolbar.children;
-      var actionBox = children.length >= 2 ? children[children.length - 2] : null;
-      if (actionBox && actionBox.tagName === 'DIV') {
-        actionBox.insertBefore(btn, actionBox.firstChild);
-      } else {
-        toolbar.insertBefore(btn, toolbar.lastElementChild);
-      }
+      // Place at the rightmost edge of the toolbar (right of Search & User Avatar)
+      toolbar.appendChild(btn);
       return;
     }
 
     var legacyHeaderRight = document.querySelector('.skinHeader:not(.hide) .headerRight');
     if (legacyHeaderRight && window.getComputedStyle(legacyHeaderRight).display !== 'none') {
-      legacyHeaderRight.insertBefore(createHeaderButton(), legacyHeaderRight.firstChild);
+      legacyHeaderRight.appendChild(createHeaderButton());
     }
   }
 
-  // 2. Jellyfin 12 Modern Drawer (mobile / tablet / dashboard drawer)
+  // 2. Jellyfin Top-Right User Menu (#app-user-menu) injection
+  function injectRightUserMenuItem() {
+    if (!isLoggedIn()) {
+      removeEl(USER_MENU_ITEM_ID);
+      return;
+    }
+    if (document.getElementById(USER_MENU_ITEM_ID)) return;
+
+    var menuList = document.querySelector('#app-user-menu ul.MuiMenu-list');
+    if (!menuList) return;
+
+    var li = document.createElement('li');
+    li.id = USER_MENU_ITEM_ID;
+    li.tabIndex = -1;
+    li.role = 'menuitem';
+    li.className = 'MuiButtonBase-root MuiMenuItem-root MuiMenuItem-gutters';
+    li.style.cssText = 'display:flex;align-items:center;gap:12px;padding:8px 16px;cursor:pointer;';
+    li.innerHTML =
+      '<div class="MuiListItemIcon-root" style="min-width:24px;display:inline-flex;color:inherit;">' + createBookSvg() + '</div>' +
+      '<div class="MuiListItemText-root" style="font-size:1rem;"></div>';
+    li.querySelector('.MuiListItemText-root').textContent = label;
+
+    li.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      // Dismiss MUI menu backdrop if open
+      var backdrop = document.querySelector('#app-user-menu .MuiBackdrop-root');
+      if (backdrop) backdrop.click();
+      openKomgaFrame(true);
+    });
+
+    // Insert before the last divider/logout section or at top after settings
+    var items = menuList.querySelectorAll('li.MuiMenuItem-root');
+    if (items.length >= 2 && items[1].nextSibling) {
+      menuList.insertBefore(li, items[1].nextSibling);
+    } else {
+      menuList.appendChild(li);
+    }
+  }
+
+  // 3. Optional docked right-edge quick rail (when placement === 'right-dock')
+  function injectRightDockRail() {
+    if (placement !== 'right-dock' || !isLoggedIn() || isVideoPlayerRoute()) {
+      removeEl(RIGHT_RAIL_ID);
+      return;
+    }
+    if (document.getElementById(RIGHT_RAIL_ID)) return;
+
+    var rail = document.createElement('button');
+    rail.id = RIGHT_RAIL_ID;
+    rail.type = 'button';
+    rail.title = label;
+    rail.style.cssText = [
+      'position: fixed',
+      'right: 0',
+      'top: 50%',
+      'transform: translateY(-50%)',
+      'z-index: 1200',
+      'display: flex',
+      'flex-direction: column',
+      'align-items: center',
+      'gap: 6px',
+      'padding: 12px 8px',
+      'border: 1px solid rgba(255,255,255,0.2)',
+      'border-right: none',
+      'border-radius: 12px 0 0 12px',
+      'background: rgba(24,24,28,0.86)',
+      'color: #fff',
+      'cursor: pointer',
+      'backdrop-filter: blur(8px)',
+      'box-shadow: -2px 4px 14px rgba(0,0,0,0.4)',
+      'writing-mode: vertical-rl',
+      'font-size: 12px',
+      'font-weight: 500',
+    ].join(';');
+    rail.innerHTML = createBookSvg() + '<span class="komga-jf-rail-label"></span>';
+    rail.querySelector('.komga-jf-rail-label').textContent = label;
+
+    rail.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      openKomgaFrame(true);
+    });
+
+    if (document.body) {
+      document.body.appendChild(rail);
+    }
+  }
+
+  // 4. Optional left drawer items (ONLY when placement === 'left')
   function injectModernDrawerItem() {
-    if (!isLoggedIn()) return;
+    if (placement !== 'left' || !isLoggedIn()) {
+      removeEl(DRAWER_ITEM_ID);
+      return;
+    }
     if (document.getElementById(DRAWER_ITEM_ID)) return;
 
     var drawerPaper = document.querySelector('.MuiDrawer-paper');
@@ -245,9 +354,11 @@
     targetList.appendChild(li);
   }
 
-  // 3. Jellyfin Classic / Legacy Drawer (only when visible, never the hidden React stub)
   function injectLegacyNavItem() {
-    if (!isLoggedIn()) return;
+    if (placement !== 'left' || !isLoggedIn()) {
+      removeEl(NAV_ID);
+      return;
+    }
     if (document.getElementById(NAV_ID)) return;
 
     var legacyDrawer = document.querySelector('.mainDrawer:not(.hide)');
@@ -280,7 +391,9 @@
   }
 
   function injectAll() {
-    injectHeaderButton();
+    injectRightHeaderButton();
+    injectRightUserMenuItem();
+    injectRightDockRail();
     injectModernDrawerItem();
     injectLegacyNavItem();
   }
@@ -291,6 +404,7 @@
     } else {
       closeKomgaFrame();
     }
+    injectRightDockRail();
   }
 
   window.addEventListener('hashchange', syncRouteState);

@@ -31,6 +31,8 @@ public class LibraryDto
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string Root { get; set; } = string.Empty;
+    public List<string> Roots { get; set; } = new();
+    public int ScanDepth { get; set; } = 1;
     public bool Unavailable { get; set; }
     public bool ScanForceModifiedTime { get; set; }
     public bool ScanOnStartup { get; set; }
@@ -515,4 +517,45 @@ public class TachiyomiReadProgressUpdateDto
 {
     public int LastBookRead { get; set; }
     public float? LastBookNumberSortRead { get; set; }
+}
+
+public class LibraryCreationDto
+{
+    public string Name { get; set; } = string.Empty;
+    public string? Root { get; set; }
+    public List<string>? Roots { get; set; }
+    public int? ScanDepth { get; set; }
+}
+
+public class LibraryUpdateDto
+{
+    public string? Name { get; set; }
+    public string? Root { get; set; }
+    public List<string>? Roots { get; set; }
+    public int? ScanDepth { get; set; }
+}
+
+public class LibraryReorderDto
+{
+    public List<string> LibraryIds { get; set; } = new();
+}
+
+public class DirectoryRequestDto
+{
+    public string? Path { get; set; }
+    public bool ShowFiles { get; set; }
+}
+
+public class PathDto
+{
+    public string Type { get; set; } = "directory";
+    public string Name { get; set; } = string.Empty;
+    public string Path { get; set; } = string.Empty;
+}
+
+public class DirectoryListingDto
+{
+    public string? Parent { get; set; }
+    public List<PathDto> Directories { get; set; } = new();
+    public List<PathDto> Files { get; set; } = new();
 }

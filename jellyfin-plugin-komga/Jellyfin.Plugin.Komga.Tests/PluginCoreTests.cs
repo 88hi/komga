@@ -321,7 +321,7 @@ public class PluginCoreTests : IDisposable
             sse: new KomgaSseService(),
             logger: NullLogger<KomgaLibrarySyncService>.Instance);
 
-        await syncService.ScanSingleLibraryInternalAsync(libId, "Books", new List<string> { libRoot }, forceAnalyze: true, CancellationToken.None);
+        await syncService.ScanSingleLibraryInternalAsync(libId, "Books", new List<string> { libRoot }, scanDepth: 1, forceAnalyze: true, CancellationToken.None);
 
         var counts = db.GetCounts();
         Assert.Equal(1, counts.Libraries);
@@ -487,6 +487,62 @@ public class PluginCoreTests : IDisposable
         Assert.True(png.Value.Bytes.Length > 8);
         Assert.Equal(0x89, png.Value.Bytes[0]);
         Assert.Equal((byte)'P', png.Value.Bytes[1]);
+    }
+
+    [Fact]
+    public async Task LibraryManagement_SupportsCrudReorderFilesystemAndLevel2FolderScan()
+    {
+        var db = new KomgaDb(Path.Combine(_tempDir, "lib-crud-db"));
+
+        // Default plugin config: do NOT auto-add Jellyfin Books libraries; entry placed on right nav
+        var cfg = new Jellyfin.Plugin.Komga.Configuration.PluginConfiguration();
+        Assert.False(cfg.AutoSyncJellyfinBooks);
+        Assert.Equal("right", cfg.EntryPlacement);
+
+        // Build Level-1 + Level-2 directory tree:
+        // Root / CatA / SeriesX / Vol1 / 01.cbz
+        // Root / CatB / SeriesY / 02.cbz
+        var rootDir = Path.Combine(_tempDir, "MangaStore");
+        var seriesXVol1 = Path.Combine(rootDir, "CatA", "SeriesX", "Vol1");
+        var seriesYDir = Path.Combine(rootDir, "CatB", "SeriesY");
+        Directory.CreateDirectory(seriesXVol1);
+        Directory.CreateDirectory(seriesYDir);
+        WriteSampleCbz(Path.Combine(seriesXVol1, "Ep01.cbz"), "Ep 1");
+        WriteSampleCbz(Path.Combine(seriesYDir, "Ep02.cbz"), "Ep 2");
+
+        // Verify FilesystemController browses root -> Level 1 -> Level 2 cleanly
+        var level1Listing = FilesystemController.ListPath(rootDir, showFiles: false);
+        Assert.Equal(new[] { "CatA", "CatB" }, level1Listing.Directories.Select(d => d.Name).ToArray());
+        var level2Listing = FilesystemController.ListPath(Path.Combine(rootDir, "CatA"), showFiles: false);
+        Assert.Equal(new[] { "SeriesX" }, level2Listing.Directories.Select(d => d.Name).ToArray());
+
+        // Create two categories/libraries
+        var lib1 = db.CreateLibrary("国漫", new List<string> { rootDir }, scanDepth: 2);
+        var lib2 = db.CreateLibrary("日漫", new List<string> { Path.Combine(rootDir, "CatA") }, scanDepth: 1);
+        Assert.Equal(2, lib1.ScanDepth);
+        Assert.Equal(1, lib2.ScanDepth);
+
+        // Reorder libraries (日漫 first, 国漫 second)
+        db.ReorderLibraries(new[] { lib2.Id, lib1.Id });
+        var orderedNames = db.GetLibraries().Select(l => l.Dto.Name).ToArray();
+        Assert.Equal(new[] { "日漫", "国漫" }, orderedNames);
+
+        // Scan lib1 with Level-2 rule: should find SeriesX & SeriesY (ignoring intermediate CatA/CatB wrappers)
+        var syncService = new KomgaLibrarySyncService(
+            libraryManager: null!,
+            db: db,
+            sse: new KomgaSseService(),
+            logger: NullLogger<KomgaLibrarySyncService>.Instance);
+
+        await syncService.ScanSingleLibraryInternalAsync(lib1.Id, lib1.Name, lib1.Roots, lib1.ScanDepth, forceAnalyze: true, CancellationToken.None);
+        var lib1Series = db.GetAllSeriesRows(new[] { lib1.Id }).Select(s => s.Name).OrderBy(n => n).ToArray();
+        Assert.Equal(new[] { "SeriesX", "SeriesY" }, lib1Series);
+
+        // Update and Delete lib2
+        var updated = db.UpdateLibrary(lib2.Id, "热门日漫", new List<string> { Path.Combine(rootDir, "CatA") }, scanDepth: 1);
+        Assert.Equal("热门日漫", updated?.Name);
+        Assert.True(db.DeleteLibrary(lib2.Id));
+        Assert.Single(db.GetLibraries());
     }
 
     private sealed class StubApplicationPaths : IApplicationPaths

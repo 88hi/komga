@@ -53,7 +53,13 @@ export function useCreateLibraryDialog() {
 
       setLoading(true)
 
-      const newLib = dialogConfirmEdit.value.record as LibraryCreationDto
+      const newLib = dialogConfirmEdit.value.record as LibraryCreationDto & {
+        roots?: string[]
+        scanDepth?: number
+      }
+      if (newLib.root && !newLib.roots?.includes(newLib.root)) {
+        newLib.roots = [newLib.root, ...(newLib.roots ?? [])]
+      }
 
       mutateCreateLibrary(newLib)
         .then(() => {

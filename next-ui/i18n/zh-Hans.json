@@ -2689,5 +2689,29 @@
   },
   "zuhGGz": {
     "defaultMessage": "重新排序或固定"
+  },
+  "iBOqmJ": {
+    "defaultMessage": "新增库 / 栏目"
+  },
+  "HDuEgh": {
+    "defaultMessage": "新增库 / 栏目"
+  },
+  "kM1Ok1": {
+    "defaultMessage": "书籍文件夹层级"
+  },
+  "yYxJIV": {
+    "defaultMessage": "一级：根目录 / 系列 / 漫画；二级：根目录 / 分类 / 系列 / 漫画"
+  },
+  "BbpcFN": {
+    "defaultMessage": "加入列表"
+  },
+  "S63snj": {
+    "defaultMessage": "一级书籍文件夹（根目录 / 系列 / 文件）"
+  },
+  "I7rZNP": {
+    "defaultMessage": "二级书籍文件夹（根目录 / 一级分类 / 系列 / 文件）"
+  },
+  "hZ5t3G": {
+    "defaultMessage": "自动递归（所有包含漫画的目录）"
   }
 }

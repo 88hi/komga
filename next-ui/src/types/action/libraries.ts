@@ -1,4 +1,5 @@
 export const LibrariesAction = {
+  Add: 'ADD',
   Reorder: 'REORDER',
   ScanAll: 'SCAN_ALL',
   EmptyTrashAll: 'EMPTY_TRASH_ALL',

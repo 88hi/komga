@@ -30,9 +30,11 @@ const { library } = defineProps<{
 
 const main = [LibraryAction.Scan] as LibraryAction[]
 const management = [
+  LibraryAction.Edit,
   LibraryAction.ScanDeep,
   LibraryAction.RefreshMetadata,
   LibraryAction.Analyze,
+  LibraryAction.Delete,
 ] as LibraryAction[]
 
 function afterClick() {

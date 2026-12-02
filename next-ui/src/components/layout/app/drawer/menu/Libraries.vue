@@ -11,19 +11,35 @@
     to="/libraries/pinned"
   >
     <template #append>
-      <v-icon-btn
-        :id="id"
-        icon="i-mdi:dots-vertical"
-        variant="text"
-        :aria-label="
-          $formatMessage({
-            description: 'Libraries menu button: aria label',
-            defaultMessage: 'libraries menu',
-            id: 'hJEc5M',
-          })
-        "
-        @click.prevent="bottomSheet = true"
-      />
+      <div class="d-flex align-center">
+        <v-icon-btn
+          v-if="isAdmin"
+          icon="i-mdi:plus"
+          variant="text"
+          :aria-label="
+            $formatMessage({
+              description: 'Libraries menu: add library button aria label',
+              defaultMessage: 'Add library',
+              id: 'HDuEgh',
+            })
+          "
+          @mouseenter="(event: Event) => (createLibraryActivator = event.currentTarget as Element)"
+          @click.prevent="openCreateLibrary"
+        />
+        <v-icon-btn
+          :id="id"
+          icon="i-mdi:dots-vertical"
+          variant="text"
+          :aria-label="
+            $formatMessage({
+              description: 'Libraries menu button: aria label',
+              defaultMessage: 'libraries menu',
+              id: 'hJEc5M',
+            })
+          "
+          @click.prevent="bottomSheet = true"
+        />
+      </div>
       <LibraryMenuSheetLibraries
         v-model="bottomSheet"
         :activator="`#${id}`"
@@ -64,9 +80,18 @@
 </template>
 
 <script setup lang="ts">
+import { useCurrentUser } from '@/colada/users'
 import { useUserLibraries } from '@/composables/libraries'
+import { useCreateLibraryDialog } from '@/composables/library/useCreateLibraryDialog'
 
+const { isAdmin } = useCurrentUser()
 const { unpinned, pinned, refresh } = useUserLibraries()
+const { activator: createLibraryActivator, prepareDialog: prepareCreateLibrary } =
+  useCreateLibraryDialog()
+
+function openCreateLibrary() {
+  prepareCreateLibrary()
+}
 
 const id = useId()
 const bottomSheet = ref(false)

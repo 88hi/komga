@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Jellyfin.Data.Queries;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Plugin.Komga.Data;
 using Jellyfin.Plugin.Komga.Models;
 using MediaBrowser.Controller.Devices;
 using MediaBrowser.Controller.Library;
@@ -40,6 +41,7 @@ public partial class KomgaAuthService
     private readonly ISessionManager _sessionManager;
     private readonly IUserManager _userManager;
     private readonly ILibraryManager _libraryManager;
+    private readonly KomgaDb _db;
     private readonly ILogger<KomgaAuthService> _logger;
 
     public KomgaAuthService(
@@ -49,6 +51,7 @@ public partial class KomgaAuthService
         ISessionManager sessionManager,
         IUserManager userManager,
         ILibraryManager libraryManager,
+        KomgaDb db,
         ILogger<KomgaAuthService> logger)
     {
         _authorizationContext = authorizationContext;
@@ -57,6 +60,7 @@ public partial class KomgaAuthService
         _sessionManager = sessionManager;
         _userManager = userManager;
         _libraryManager = libraryManager;
+        _db = db;
         _logger = logger;
     }
 
@@ -321,28 +325,36 @@ public partial class KomgaAuthService
         var allowedTags = GetPreferenceList(user, PreferenceKind.AllowedTags);
         var blockedTags = GetPreferenceList(user, PreferenceKind.BlockedTags);
 
-        var booksLibraries = _libraryManager.GetVirtualFolders()
-            .Where(vf => vf.CollectionType == CollectionTypeOptions.books)
-            .ToList();
+        var komgaLibraries = _db.GetLibraries();
+        var jfVirtualFolderIds = _libraryManager.GetVirtualFolders()
+            .Where(vf => !string.IsNullOrWhiteSpace(vf.ItemId))
+            .Select(vf => vf.ItemId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var allowedLibraryIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var vf in booksLibraries)
+        foreach (var lib in komgaLibraries)
         {
-            if (string.IsNullOrWhiteSpace(vf.ItemId))
+            var libId = lib.Dto.Id;
+            if (blockedFolders.Contains(libId, StringComparer.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            if (blockedFolders.Contains(vf.ItemId, StringComparer.OrdinalIgnoreCase))
+            if (isAdmin || enableAllFolders)
             {
+                allowedLibraryIds.Add(libId);
                 continue;
             }
 
-            if (enableAllFolders || enabledFolders.Contains(vf.ItemId, StringComparer.OrdinalIgnoreCase))
+            // If library corresponds to a Jellyfin virtual folder, enforce Jellyfin's EnabledFolders;
+            // manually added Komga libraries remain visible unless explicitly blocked.
+            if (!jfVirtualFolderIds.Contains(libId) || enabledFolders.Contains(libId, StringComparer.OrdinalIgnoreCase))
             {
-                allowedLibraryIds.Add(vf.ItemId);
+                allowedLibraryIds.Add(libId);
             }
         }
+
+        var allAllowed = isAdmin || (komgaLibraries.Count > 0 && allowedLibraryIds.Count == komgaLibraries.Count) || (enableAllFolders && blockedFolders.Count == 0);
 
         var roles = new List<string> { "USER", "PAGE_STREAMING" };
         if (canDownload)
@@ -369,7 +381,7 @@ public partial class KomgaAuthService
             Id = user.Id.ToString("D"),
             Email = user.Username,
             Roles = roles,
-            SharedAllLibraries = enableAllFolders && blockedFolders.Count == 0,
+            SharedAllLibraries = allAllowed,
             SharedLibrariesIds = allowedLibraryIds.ToList(),
             LabelsAllow = allowedTags,
             LabelsExclude = blockedTags,
@@ -383,7 +395,7 @@ public partial class KomgaAuthService
             IsAdmin = isAdmin,
             CanDownload = canDownload,
             AllowedLibraryIds = allowedLibraryIds,
-            AllLibrariesAllowed = enableAllFolders && blockedFolders.Count == 0,
+            AllLibrariesAllowed = allAllowed,
             Token = token,
         };
     }

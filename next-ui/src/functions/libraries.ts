@@ -1,7 +1,10 @@
 import type { LibraryCreationDto, LibraryDto } from '@/generated/openapi'
 import { ClientSettingUser, type ClientSettingUserSettings } from '@/types/ClientSettingsUser'
 
-export function getLibraryDefaults(): LibraryCreationDto {
+export function getLibraryDefaults(): LibraryCreationDto & {
+  roots?: string[]
+  scanDepth?: number
+} {
   return {
     analyzeDimensions: true,
     convertToCbz: false,
@@ -23,7 +26,9 @@ export function getLibraryDefaults(): LibraryCreationDto {
     oneshotsDirectory: '_oneshots',
     repairExtensions: false,
     root: '',
+    roots: [],
     scanCbx: true,
+    scanDepth: 1,
     scanDirectoryExclusions: ['#recycle', '@eaDir', '@Recycle'],
     scanEpub: true,
     scanForceModifiedTime: false,

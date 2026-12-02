@@ -149,7 +149,12 @@ export function useLibraryActions(
         props: { createMode: false },
       },
     }
-    dialogConfirmEdit.value.record = toValue(library)
+    const current = toValue(library) as LibraryDto & { roots?: string[]; scanDepth?: number }
+    dialogConfirmEdit.value.record = {
+      ...current,
+      roots: [...(current.roots?.length ? current.roots : current.root ? [current.root] : [])],
+      scanDepth: current.scanDepth ?? 1,
+    }
     dialogConfirmEdit.value.callback = (
       result: DialogResult,
       hideDialog: () => void,
@@ -162,7 +167,13 @@ export function useLibraryActions(
 
       setLoading(true)
 
-      const updatedLib = dialogConfirmEdit.value.record as LibraryDto
+      const updatedLib = dialogConfirmEdit.value.record as LibraryDto & {
+        roots?: string[]
+        scanDepth?: number
+      }
+      if (updatedLib.root && !updatedLib.roots?.includes(updatedLib.root)) {
+        updatedLib.roots = [updatedLib.root, ...(updatedLib.roots ?? [])]
+      }
 
       mutateUpdateLibrary(updatedLib)
         .then(() => {

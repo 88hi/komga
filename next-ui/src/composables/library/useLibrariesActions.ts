@@ -6,6 +6,7 @@ import { useDisplay } from 'vuetify/framework'
 import { commonMessages } from '@/utils/i18n/common-messages'
 import { type Action } from '@/types/action/action'
 import { useEmptyTrashLibrary, useLibraries, useScanLibrary } from '@/colada/libraries'
+import { useCreateLibraryDialog } from '@/composables/library/useCreateLibraryDialog'
 import { useAppStore } from '@/stores/app'
 import { LibrariesAction } from '@/types/action/libraries'
 
@@ -15,9 +16,29 @@ export function useLibrariesActions(callback: (action: LibrariesAction) => void 
   const appStore = useAppStore()
   const intl = useIntl()
   const { confirm: dialogConfirm } = storeToRefs(useDialogsStore())
+  const { activator: createLibraryActivator, prepareDialog: prepareCreateLibrary } =
+    useCreateLibraryDialog()
   const display = useDisplay()
 
   const actions = computed<Action<LibrariesAction>[]>(() => [
+    ...(isAdmin.value
+      ? [
+          {
+            title: intl.formatMessage({
+              description: 'Libraries menu: add library',
+              defaultMessage: 'Add library',
+              id: 'iBOqmJ',
+            }),
+            action: LibrariesAction.Add,
+            onMouseenter: (event: Event) =>
+              (createLibraryActivator.value = event.currentTarget as Element),
+            onClick: () => {
+              prepareCreateLibrary()
+              callback(LibrariesAction.Add)
+            },
+          },
+        ]
+      : []),
     {
       title: intl.formatMessage({
         description: 'Libraries menu: reorder or pin',
