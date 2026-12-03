@@ -45,6 +45,7 @@ import { getFileSize } from '@/functions/filesize'
 import { useEditDialog } from '@/composables/entity/useEditDialog'
 
 const intl = useIntl()
+const router = useRouter()
 const readerStore = useReaderStore()
 const cacheStore = useImageCacheStore()
 
@@ -209,6 +210,6 @@ function showEditMetadataDialog() {
 const menuActivator = ref()
 
 function openReader() {
-  readerStore.openBook(book.value.id)
+  readerStore.launchBook(book.value.id, router)
 }
 </script>

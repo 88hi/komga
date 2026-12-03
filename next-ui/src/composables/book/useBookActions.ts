@@ -31,6 +31,7 @@ export function useBookActions(
 ) {
   const { isAdmin, hasRole } = useCurrentUser()
   const intl = useIntl()
+  const router = useRouter()
   const readerStore = useReaderStore()
   const { confirm: dialogConfirm } = storeToRefs(useDialogsStore())
   const messagesStore = useMessagesStore()
@@ -191,7 +192,7 @@ export function useBookActions(
       action: ActionName.OpenReader,
       disabled: !canRead.value,
       onClick: () => {
-        readerStore.openBook(toValue(book).id, {
+        readerStore.launchBook(toValue(book).id, router, {
           incognito: false,
           readListId: contextReadListId.value,
         })
@@ -204,7 +205,7 @@ export function useBookActions(
       action: ActionName.OpenReaderIncognito,
       disabled: !canRead.value,
       onClick: () => {
-        readerStore.openBook(toValue(book).id, {
+        readerStore.launchBook(toValue(book).id, router, {
           incognito: true,
           readListId: contextReadListId.value,
         })

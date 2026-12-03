@@ -1,22 +1,32 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Router } from 'vue-router'
 import { useReaderStore } from '@/stores/reader'
 
 describe('useReaderStore', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    localStorage.clear()
   })
 
-  it('opens and closes floating reader state cleanly', () => {
+  it('defaults to standalone full-page launch and supports switching to floating modal', () => {
     const store = useReaderStore()
-    expect(store.isOpen).toBe(false)
-    expect(store.bookId).toBe('')
+    const push = vi.fn()
+    const mockRouter = { push } as unknown as Router
 
-    store.openBook('book-123', { incognito: true, readListId: 'rl-9' })
+    expect(store.defaultOpenMode).toBe('page')
+
+    // Default launch routes to /reader/:id full page
+    store.launchBook('book-1', mockRouter, { incognito: true, readListId: 'rl-2' })
+    expect(push).toHaveBeenCalledTimes(1)
+    expect(store.isOpen).toBe(false)
+
+    // Switch default mode to floating modal
+    store.defaultOpenMode = 'modal'
+    store.launchBook('book-2', mockRouter, { incognito: false, initialPage: 5 })
     expect(store.isOpen).toBe(true)
-    expect(store.bookId).toBe('book-123')
-    expect(store.incognito).toBe(true)
-    expect(store.readListId).toBe('rl-9')
+    expect(store.bookId).toBe('book-2')
+    expect(store.initialPage).toBe(5)
 
     store.close()
     expect(store.isOpen).toBe(false)

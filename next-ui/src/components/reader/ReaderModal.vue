@@ -1,21 +1,20 @@
 <template>
-  <Teleport to="body">
+  <div
+    v-if="readerStore.isOpen && readerStore.bookId"
+    class="komga-reader-modal-backdrop"
+    @pointerdown.self="onBackdropPointerDown"
+  >
     <div
-      v-if="readerStore.isOpen && readerStore.bookId"
-      class="komga-reader-modal-backdrop"
-      @pointerdown.self="onBackdropPointerDown"
+      ref="windowRef"
+      class="komga-reader-window"
+      :class="{
+        'komga-reader-window--maximized': winBounds.maximized,
+        'komga-reader-window--interacting': isInteracting,
+      }"
+      :style="windowStyle"
+      role="dialog"
+      aria-modal="true"
     >
-      <div
-        ref="windowRef"
-        class="komga-reader-window"
-        :class="{
-          'komga-reader-window--maximized': winBounds.maximized,
-          'komga-reader-window--interacting': isInteracting,
-        }"
-        :style="windowStyle"
-        role="dialog"
-        aria-modal="true"
-      >
         <!-- Window Draggable Header Bar -->
         <div
           class="komga-reader-window-titlebar"
@@ -96,6 +95,7 @@
             :book-id="readerStore.bookId"
             :incognito="readerStore.incognito"
             :read-list-id="readerStore.readListId"
+            :initial-page="readerStore.initialPage"
             embedded
             @close="closeModal"
             @change-book="onChangeBook"
@@ -154,13 +154,13 @@
             </svg>
           </div>
         </template>
-      </div>
     </div>
-  </Teleport>
+  </div>
 </template>
 
 <script lang="ts" setup>
 import { useStorage } from '@vueuse/core'
+import ComicReader from '@/components/reader/ComicReader.vue'
 import { useReaderStore } from '@/stores/reader'
 import { bookReaderRoute } from '@/api/links'
 import type { BookDto } from '@/generated/openapi'
@@ -308,9 +308,18 @@ function openStandaloneRoute() {
   const id = readerStore.bookId
   const incognito = readerStore.incognito
   const rl = readerStore.readListId
+  const page = pageCurrent.value > 1 ? String(pageCurrent.value) : undefined
   closeModal()
   if (id) {
-    void router.push(bookReaderRoute(id, incognito, rl))
+    const target = bookReaderRoute(id, incognito, rl)
+    if (page && typeof target === 'object' && target !== null) {
+      void router.push({
+        ...target,
+        query: { ...(target.query as Record<string, string>), page },
+      })
+    } else {
+      void router.push(target)
+    }
   }
 }
 
@@ -510,8 +519,11 @@ onUnmounted(() => {
 
 .komga-reader-window-body {
   position: relative;
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
+  height: 100%;
   overflow: hidden;
 }
 

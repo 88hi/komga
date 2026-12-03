@@ -11,6 +11,7 @@ import { getFirstBookInParent } from '@/functions/book-container'
  */
 export function useBooks(parent: MaybeRefOrGetter<SeriesDto | ReadListDto>) {
   const messagesStore = useMessagesStore()
+  const router = useRouter()
   const readerStore = useReaderStore()
 
   async function readFirstBook(incognito: boolean = false) {
@@ -22,7 +23,7 @@ export function useBooks(parent: MaybeRefOrGetter<SeriesDto | ReadListDto>) {
       const { canRead } = useBook(book)
       if (canRead.value) {
         const parentValue = toValue(parent)
-        readerStore.openBook(book.id, {
+        readerStore.launchBook(book.id, router, {
           incognito,
           readListId: isReadList(parentValue) ? parentValue.id : undefined,
         })

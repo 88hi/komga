@@ -98,6 +98,15 @@
 
             <v-btn
               v-if="!embedded"
+              icon="i-mdi:picture-in-picture-bottom-right-outline"
+              size="small"
+              variant="text"
+              title="切换为可调整大小的小窗阅读"
+              @click="emit('switchToModal', currentPage)"
+            />
+
+            <v-btn
+              v-if="!embedded"
               :icon="isFullscreen ? 'i-mdi:fullscreen-exit' : 'i-mdi:fullscreen'"
               size="small"
               variant="text"
@@ -291,7 +300,10 @@
         <div
           :key="spreadKey"
           class="komga-reader-spread"
-          :class="{ 'komga-reader-spread--rtl': settings.direction === 'rtl' }"
+          :class="{
+            'komga-reader-spread--rtl': settings.direction === 'rtl',
+            'komga-reader-spread--fit': settings.fit === 'screen' || settings.fit === 'height',
+          }"
           :style="spreadZoomStyle"
         >
           <img
@@ -458,6 +470,29 @@
 
         <div class="komga-reader-panel-body pa-3">
           <!-- Section 1: Mode & Direction -->
+          <div class="text-overline text-primary mb-1">打开方式</div>
+
+          <v-btn-toggle
+            v-model="readerStore.defaultOpenMode"
+            mandatory
+            color="primary"
+            density="compact"
+            class="w-100 mb-3"
+          >
+            <v-btn
+              value="page"
+              class="flex-1-1"
+            >
+              独立整页（默认）
+            </v-btn>
+            <v-btn
+              value="modal"
+              class="flex-1-1"
+            >
+              浮动小窗（可调大小）
+            </v-btn>
+          </v-btn-toggle>
+
           <div class="text-overline text-primary mb-1">阅读模式与方向</div>
 
           <v-btn-toggle
@@ -865,6 +900,7 @@ import { bookReaderRoute } from '@/api/links'
 import { clearBook } from '@/colada/cache'
 import { useImageCacheStore } from '@/stores/image-cache'
 import { useMessagesStore } from '@/stores/messages'
+import { useReaderStore } from '@/stores/reader'
 import {
   type BookDto,
   type LibraryDto,
@@ -944,17 +980,20 @@ const props = withDefaults(
     incognito?: boolean
     readListId?: string
     embedded?: boolean
+    initialPage?: number
   }>(),
   {
     incognito: false,
     readListId: undefined,
     embedded: false,
+    initialPage: undefined,
   },
 )
 
 const emit = defineEmits<{
   close: []
   changeBook: [bookId: string]
+  switchToModal: [page: number]
   bookLoaded: [book: BookDto]
   pageChange: [page: number, total: number]
 }>()
@@ -962,6 +1001,7 @@ const emit = defineEmits<{
 const router = useRouter()
 const { isAdmin } = useCurrentUser()
 const messagesStore = useMessagesStore()
+const readerStore = useReaderStore()
 
 const settings = useStorage<ReaderSettings>('komga-next-reader-settings-v2', { ...DEFAULT_SETTINGS }, undefined, {
   mergeDefaults: true,
@@ -1540,7 +1580,12 @@ async function loadBook(id: string) {
 
     emit('bookLoaded', b)
 
-    const savedPage = b.readProgress && !b.readProgress.completed ? b.readProgress.page : 1
+    const savedPage =
+      props.initialPage && props.initialPage > 0
+        ? props.initialPage
+        : b.readProgress && !b.readProgress.completed
+          ? b.readProgress.page
+          : 1
     currentPage.value = Math.max(1, Math.min(pages.value.length, savedPage))
     emit('pageChange', currentPage.value, pages.value.length)
 
@@ -1706,6 +1751,11 @@ onUnmounted(() => {
   max-width: 100%;
   max-height: 100%;
   transition: transform 0.15s ease;
+}
+
+.komga-reader-spread--fit {
+  width: 100%;
+  height: 100%;
 }
 
 .komga-reader-spread--rtl {
