@@ -52,19 +52,25 @@
       />
     </div>
 
-    <div
+    <v-container
       v-else-if="seriesList.length > 0"
-      class="px-4 komga-direct-grid"
-      :style="gridStyle"
+      fluid
+      class="pt-0"
     >
-      <SeriesCard
-        v-for="series in seriesList"
-        :key="series.id"
-        :stretch-poster="appStore.stretchPoster"
-        :series="series"
-        :width="display.xs.value ? 'auto' : appStore.gridCardWidth"
-      />
-    </div>
+      <v-row density="comfortable">
+        <v-col
+          v-for="series in seriesList"
+          :key="series.id"
+          :cols="display.xs.value ? 4 : 'auto'"
+        >
+          <SeriesCard
+            :stretch-poster="appStore.stretchPoster"
+            :series="series"
+            :width="display.xs.value ? 'auto' : appStore.gridCardWidth"
+          />
+        </v-col>
+      </v-row>
+    </v-container>
 
     <div
       v-else
@@ -125,18 +131,4 @@ const { data, isPending } = useQuery(() => ({
 
 const seriesList = computed(() => data.value?.content ?? [])
 const totalCount = computed(() => data.value?.totalElements ?? props.collection.seriesIds.length)
-
-const gridStyle = computed(() =>
-  display.xs.value
-    ? { gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))' }
-    : { gridTemplateColumns: `repeat(auto-fill, ${appStore.gridCardWidth}px)` },
-)
 </script>
-
-<style scoped>
-.komga-direct-grid {
-  display: grid;
-  gap: 16px;
-  align-items: start;
-}
-</style>
