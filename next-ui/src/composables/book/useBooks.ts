@@ -1,5 +1,5 @@
 import { useBook } from '@/composables/book/useBook'
-import { bookReaderRoute } from '@/api/links'
+import { useReaderStore } from '@/stores/reader'
 import { useMessagesStore } from '@/stores/messages'
 import { type ReadListDto, type SeriesDto } from '@/generated/openapi'
 import { isReadList } from '@/functions/entity'
@@ -11,7 +11,7 @@ import { getFirstBookInParent } from '@/functions/book-container'
  */
 export function useBooks(parent: MaybeRefOrGetter<SeriesDto | ReadListDto>) {
   const messagesStore = useMessagesStore()
-  const router = useRouter()
+  const readerStore = useReaderStore()
 
   async function readFirstBook(incognito: boolean = false) {
     let book = await getFirstBookInParent(toValue(parent), true)
@@ -22,13 +22,10 @@ export function useBooks(parent: MaybeRefOrGetter<SeriesDto | ReadListDto>) {
       const { canRead } = useBook(book)
       if (canRead.value) {
         const parentValue = toValue(parent)
-        void router.push(
-          bookReaderRoute(
-            book.id,
-            incognito,
-            isReadList(parentValue) ? parentValue.id : undefined,
-          ),
-        )
+        readerStore.openBook(book.id, {
+          incognito,
+          readListId: isReadList(parentValue) ? parentValue.id : undefined,
+        })
       } else {
         messagesStore.messages.push({
           message: {

@@ -1,9 +1,20 @@
 import type { LibraryCreationDto, LibraryDto } from '@/generated/openapi'
 import { ClientSettingUser, type ClientSettingUserSettings } from '@/types/ClientSettingsUser'
 
+export type LibraryPosterMode = 'FIRST_BOOK' | 'OWN_FIRST_PAGE'
+export type LibraryReadingMode =
+  | 'FOLLOW_GLOBAL'
+  | 'WEBTOON'
+  | 'LTR'
+  | 'RTL'
+  | 'DOUBLE_LTR'
+  | 'DOUBLE_RTL'
+
 export function getLibraryDefaults(): LibraryCreationDto & {
   roots?: string[]
   scanDepth?: number
+  posterMode?: LibraryPosterMode
+  readingMode?: LibraryReadingMode
 } {
   return {
     analyzeDimensions: true,
@@ -24,6 +35,8 @@ export function getLibraryDefaults(): LibraryCreationDto & {
     importMylarSeries: true,
     name: '',
     oneshotsDirectory: '_oneshots',
+    posterMode: 'FIRST_BOOK',
+    readingMode: 'FOLLOW_GLOBAL',
     repairExtensions: false,
     root: '',
     roots: [],

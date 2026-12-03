@@ -56,6 +56,8 @@ export function useCreateLibraryDialog() {
       const newLib = dialogConfirmEdit.value.record as LibraryCreationDto & {
         roots?: string[]
         scanDepth?: number
+        posterMode?: string
+        readingMode?: string
       }
       if (newLib.root && !newLib.roots?.includes(newLib.root)) {
         newLib.roots = [newLib.root, ...(newLib.roots ?? [])]

@@ -96,6 +96,26 @@
                     </div>
 
                     <div class="selectContainer">
+                        <label class="selectLabel" for="selLibPosterMode">书籍海报选择模式</label>
+                        <select is="emby-select" id="selLibPosterMode" class="emby-select-withcolor emby-select">
+                            <option value="FIRST_BOOK">引用第一本海报（极速扫描，系列所有书籍共用首本封面）</option>
+                            <option value="OWN_FIRST_PAGE">使用各自第一张图作为海报（每本书提取自身第 1 页封面）</option>
+                        </select>
+                    </div>
+
+                    <div class="selectContainer">
+                        <label class="selectLabel" for="selLibReadingMode">默认阅读模式</label>
+                        <select is="emby-select" id="selLibReadingMode" class="emby-select-withcolor emby-select">
+                            <option value="FOLLOW_GLOBAL">跟随阅读器当前设置</option>
+                            <option value="WEBTOON">条漫模式（竖向连续滚动）</option>
+                            <option value="LTR">左右分页（从左到右 →）</option>
+                            <option value="RTL">左右分页（从右到左 ← 日漫）</option>
+                            <option value="DOUBLE_LTR">双页跨页（从左到右 →）</option>
+                            <option value="DOUBLE_RTL">双页跨页（从右到左 ←）</option>
+                        </select>
+                    </div>
+
+                    <div class="selectContainer">
                         <label class="selectLabel" for="selLibScanDepth">书籍文件夹扫描层级</label>
                         <select is="emby-select" id="selLibScanDepth" class="emby-select-withcolor emby-select">
                             <option value="1">一级书籍文件夹（所选目录下的第 1 级子文件夹作为漫画系列）</option>
@@ -181,6 +201,21 @@
                     return '一级书籍文件夹';
                 }
 
+                function posterModeText(m) {
+                    return m === 'OWN_FIRST_PAGE' ? '各自首图海报' : '引用首本海报';
+                }
+
+                function readingModeText(m) {
+                    switch (m) {
+                        case 'WEBTOON': return '条漫';
+                        case 'LTR': return '左→右';
+                        case 'RTL': return '右→左';
+                        case 'DOUBLE_LTR': return '双页左→右';
+                        case 'DOUBLE_RTL': return '双页右→左';
+                        default: return '跟随全局';
+                    }
+                }
+
                 function loadKomgaStatusAndLibraries() {
                     Promise.all([
                         apiJson('komga/api/plugin/status', 'GET'),
@@ -222,7 +257,7 @@
 
                         var title = document.createElement('div');
                         title.style.cssText = 'font-weight:600;font-size:1.05em;margin-bottom:4px;';
-                        title.textContent = lib.name + '  [' + depthText(lib.scanDepth) + ']';
+                        title.textContent = lib.name + '  [' + depthText(lib.scanDepth) + ' · ' + posterModeText(lib.posterMode) + ' · ' + readingModeText(lib.readingMode) + ']';
                         if (lib.unavailable) {
                             title.textContent += '  (路径不可用)';
                         }
@@ -297,6 +332,8 @@
 
                     document.getElementById('komgaLibEditorTitle').textContent = lib ? ('编辑栏目：' + lib.name) : '新增库 / 栏目分类';
                     document.getElementById('txtLibName').value = lib ? lib.name : '';
+                    document.getElementById('selLibPosterMode').value = (lib && lib.posterMode) ? lib.posterMode : 'FIRST_BOOK';
+                    document.getElementById('selLibReadingMode').value = (lib && lib.readingMode) ? lib.readingMode : 'FOLLOW_GLOBAL';
                     document.getElementById('selLibScanDepth').value = String(lib && typeof lib.scanDepth === 'number' ? lib.scanDepth : 1);
                     document.getElementById('txtManualRoot').value = '';
                     document.getElementById('komgaDirBrowser').style.display = 'none';
@@ -457,6 +494,8 @@
                 document.getElementById('btnSaveLib').addEventListener('click', function () {
                     var name = document.getElementById('txtLibName').value.trim();
                     var scanDepth = parseInt(document.getElementById('selLibScanDepth').value, 10);
+                    var posterMode = document.getElementById('selLibPosterMode').value || 'FIRST_BOOK';
+                    var readingMode = document.getElementById('selLibReadingMode').value || 'FOLLOW_GLOBAL';
                     if (isNaN(scanDepth)) scanDepth = 1;
 
                     if (!name) {
@@ -472,7 +511,9 @@
                         name: name,
                         root: KomgaConfig.editingRoots[0],
                         roots: KomgaConfig.editingRoots,
-                        scanDepth: scanDepth
+                        scanDepth: scanDepth,
+                        posterMode: posterMode,
+                        readingMode: readingMode
                     };
 
                     var req = KomgaConfig.editingId

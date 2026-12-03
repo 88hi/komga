@@ -399,9 +399,49 @@ public class BooksController : KomgaControllerBase
         var br = _db.GetBookRow(bookId);
         if (br is null || !_query.IsLibraryAllowed(auth!, br.LibraryId)) return NotFound();
 
-        // 1. Book's own thumbnail (1st book generated poster or user-uploaded cover)
+        var posterMode = _db.GetLibraryById(br.LibraryId)?.Dto.PosterMode ?? "FIRST_BOOK";
+        var isOwnFirstPageMode = string.Equals(posterMode, "OWN_FIRST_PAGE", StringComparison.OrdinalIgnoreCase);
+        var maxThumbHeight = Plugin.Instance?.Configuration.ThumbnailMaxHeight ?? 600;
+
+        if (isOwnFirstPageMode)
+        {
+            // 1. Each book uses its own first image (or user-uploaded cover)
+            var ownThumb = _db.GetSelectedThumbnail("BOOK", bookId);
+            if (ownThumb is not null && System.IO.File.Exists(ownThumb.FilePath))
+            {
+                Response.Headers.CacheControl = "private, max-age=86400";
+                return PhysicalFile(ownThumb.FilePath, ownThumb.MediaType);
+            }
+
+            if (System.IO.File.Exists(br.Url))
+            {
+                var pageBytes = ArchiveReader.ReadFirstImageBytes(br.Url);
+                if (pageBytes is not null)
+                {
+                    var gen = ArchiveReader.GenerateThumbnail(pageBytes, maxThumbHeight);
+                    if (gen is not null)
+                    {
+                        var saved = _db.SaveThumbnail("BOOK", br.Id, "GENERATED", true, "image/jpeg", gen.Value.Width, gen.Value.Height, gen.Value.JpegBytes, $"gen_{br.Id}");
+                        Response.Headers.CacheControl = "private, max-age=86400";
+                        return PhysicalFile(saved.FilePath, saved.MediaType);
+                    }
+                }
+            }
+
+            var fallbackSeriesThumb = _db.GetSelectedThumbnail("SERIES", br.SeriesId);
+            if (fallbackSeriesThumb is not null && System.IO.File.Exists(fallbackSeriesThumb.FilePath))
+            {
+                Response.Headers.CacheControl = "private, max-age=86400";
+                return PhysicalFile(fallbackSeriesThumb.FilePath, fallbackSeriesThumb.MediaType);
+            }
+
+            return NotFound();
+        }
+
+        // FIRST_BOOK mode:
+        // 1. User-uploaded book cover if explicitly set
         var thumb = _db.GetSelectedThumbnail("BOOK", bookId);
-        if (thumb is not null && System.IO.File.Exists(thumb.FilePath))
+        if (thumb is not null && !string.Equals(thumb.Type, "GENERATED", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(thumb.FilePath))
         {
             Response.Headers.CacheControl = "private, max-age=86400";
             return PhysicalFile(thumb.FilePath, thumb.MediaType);
@@ -433,7 +473,7 @@ public class BooksController : KomgaControllerBase
             var pageBytes = ArchiveReader.ReadFirstImageBytes(firstBook.Url);
             if (pageBytes is not null)
             {
-                var gen = ArchiveReader.GenerateThumbnail(pageBytes, Plugin.Instance?.Configuration.ThumbnailMaxHeight ?? 600);
+                var gen = ArchiveReader.GenerateThumbnail(pageBytes, maxThumbHeight);
                 if (gen is not null)
                 {
                     var saved = _db.SaveThumbnail("BOOK", firstBook.Id, "GENERATED", true, "image/jpeg", gen.Value.Width, gen.Value.Height, gen.Value.JpegBytes, $"gen_{firstBook.Id}");

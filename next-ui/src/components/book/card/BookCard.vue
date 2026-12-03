@@ -34,7 +34,7 @@ import { useCurrentUser } from '@/colada/users'
 import { MediaStatus, mediaStatusMessages } from '@/types/MediaStatus'
 import { useBookReadProgress } from '@/composables/book/useBookReadProgress'
 import { useBook } from '@/composables/book/useBook'
-import { bookReaderRoute } from '@/api/links'
+import { useReaderStore } from '@/stores/reader'
 import type { BookDto } from '@/generated/openapi'
 import { useImageCacheStore } from '@/stores/image-cache'
 import { BrowsingContextKey, formatBrowsingContextAsQueryParam } from '@/functions/browsing-context'
@@ -45,7 +45,7 @@ import { getFileSize } from '@/functions/filesize'
 import { useEditDialog } from '@/composables/entity/useEditDialog'
 
 const intl = useIntl()
-const router = useRouter()
+const readerStore = useReaderStore()
 const cacheStore = useImageCacheStore()
 
 const id = useId()
@@ -209,6 +209,6 @@ function showEditMetadataDialog() {
 const menuActivator = ref()
 
 function openReader() {
-  void router.push(bookReaderRoute(book.value.id))
+  readerStore.openBook(book.value.id)
 }
 </script>

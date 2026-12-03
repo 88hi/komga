@@ -516,11 +516,15 @@ public class PluginCoreTests : IDisposable
         var level2Listing = FilesystemController.ListPath(Path.Combine(rootDir, "CatA"), showFiles: false);
         Assert.Equal(new[] { "SeriesX" }, level2Listing.Directories.Select(d => d.Name).ToArray());
 
-        // Create two categories/libraries
-        var lib1 = db.CreateLibrary("国漫", new List<string> { rootDir }, scanDepth: 2);
-        var lib2 = db.CreateLibrary("日漫", new List<string> { Path.Combine(rootDir, "CatA") }, scanDepth: 1);
+        // Create two categories/libraries with PosterMode and ReadingMode
+        var lib1 = db.CreateLibrary("国漫", new List<string> { rootDir }, scanDepth: 2, posterMode: "OWN_FIRST_PAGE", readingMode: "WEBTOON");
+        var lib2 = db.CreateLibrary("日漫", new List<string> { Path.Combine(rootDir, "CatA") }, scanDepth: 1, posterMode: "FIRST_BOOK", readingMode: "RTL");
         Assert.Equal(2, lib1.ScanDepth);
+        Assert.Equal("OWN_FIRST_PAGE", lib1.PosterMode);
+        Assert.Equal("WEBTOON", lib1.ReadingMode);
         Assert.Equal(1, lib2.ScanDepth);
+        Assert.Equal("FIRST_BOOK", lib2.PosterMode);
+        Assert.Equal("RTL", lib2.ReadingMode);
 
         // Reorder libraries (日漫 first, 国漫 second)
         db.ReorderLibraries(new[] { lib2.Id, lib1.Id });
@@ -534,13 +538,15 @@ public class PluginCoreTests : IDisposable
             sse: new KomgaSseService(),
             logger: NullLogger<KomgaLibrarySyncService>.Instance);
 
-        await syncService.ScanSingleLibraryInternalAsync(lib1.Id, lib1.Name, lib1.Roots, lib1.ScanDepth, forceAnalyze: true, CancellationToken.None);
+        await syncService.ScanSingleLibraryInternalAsync(lib1.Id, lib1.Name, lib1.Roots, lib1.ScanDepth, forceAnalyze: true, CancellationToken.None, lib1.PosterMode);
         var lib1Series = db.GetAllSeriesRows(new[] { lib1.Id }).Select(s => s.Name).OrderBy(n => n).ToArray();
         Assert.Equal(new[] { "SeriesX", "SeriesY" }, lib1Series);
 
         // Update and Delete lib2
-        var updated = db.UpdateLibrary(lib2.Id, "热门日漫", new List<string> { Path.Combine(rootDir, "CatA") }, scanDepth: 1);
+        var updated = db.UpdateLibrary(lib2.Id, "热门日漫", new List<string> { Path.Combine(rootDir, "CatA") }, scanDepth: 1, posterMode: "OWN_FIRST_PAGE", readingMode: "LTR");
         Assert.Equal("热门日漫", updated?.Name);
+        Assert.Equal("OWN_FIRST_PAGE", updated?.PosterMode);
+        Assert.Equal("LTR", updated?.ReadingMode);
         Assert.True(db.DeleteLibrary(lib2.Id));
         Assert.Single(db.GetLibraries());
     }

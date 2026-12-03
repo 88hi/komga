@@ -20,6 +20,21 @@
     <v-row>
       <v-col>
         <v-select
+          v-model="posterMode"
+          :items="posterModeOptions"
+          :label="
+            $formatMessage({
+              description: 'Form add/edit library: General - poster mode',
+              defaultMessage: 'Book Poster Mode', id: '+dUAnh',
+            })
+          "
+        />
+      </v-col>
+    </v-row>
+
+    <v-row>
+      <v-col>
+        <v-select
           v-model="scanDepth"
           :items="scanDepthOptions"
           :label="
@@ -93,6 +108,14 @@
 
     <v-row v-if="extraRoots.length > 0">
       <v-col>
+        <div class="text-caption text-medium-emphasis mb-1">
+          {{
+            $formatMessage({
+              description: 'Form add/edit library: General - multi folder hint',
+              defaultMessage: 'Added folders (you can add multiple folders):', id: 'zeOIKQ',
+            })
+          }}
+        </div>
         <div class="d-flex flex-wrap ga-2">
           <v-chip
             v-for="r in extraRoots"
@@ -104,6 +127,21 @@
             {{ r }}
           </v-chip>
         </div>
+      </v-col>
+    </v-row>
+
+    <v-row>
+      <v-col>
+        <v-select
+          v-model="readingMode"
+          :items="readingModeOptions"
+          :label="
+            $formatMessage({
+              description: 'Form add/edit library: General - default reading mode',
+              defaultMessage: 'Reading Mode', id: 'X4G0hn',
+            })
+          "
+        />
       </v-col>
     </v-row>
 
@@ -186,6 +224,8 @@ const fieldRootRef = ref<InstanceType<typeof VTextField> | null>(null)
 type LibraryCreationGeneral = Pick<LibraryCreationDto, 'name' | 'root'> & {
   roots?: string[]
   scanDepth?: number
+  posterMode?: string
+  readingMode?: string
 }
 
 const model = defineModel<LibraryCreationGeneral>({ required: true })
@@ -203,6 +243,82 @@ const scanDepth = computed({
     model.value.scanDepth = val
   },
 })
+
+const posterMode = computed({
+  get: () => model.value.posterMode ?? 'FIRST_BOOK',
+  set: (val: string) => {
+    model.value.posterMode = val
+  },
+})
+
+const readingMode = computed({
+  get: () => model.value.readingMode ?? 'FOLLOW_GLOBAL',
+  set: (val: string) => {
+    model.value.readingMode = val
+  },
+})
+
+const posterModeOptions = computed(() => [
+  {
+    value: 'FIRST_BOOK',
+    title: intl.formatMessage({
+      description: 'Library poster mode: reuse first book',
+      defaultMessage: 'Reference 1st book poster (fast scan)', id: '7+MBhW',
+    }),
+  },
+  {
+    value: 'OWN_FIRST_PAGE',
+    title: intl.formatMessage({
+      description: 'Library poster mode: own first image',
+      defaultMessage: 'Use each book first image as poster', id: 'v0WvrO',
+    }),
+  },
+])
+
+const readingModeOptions = computed(() => [
+  {
+    value: 'FOLLOW_GLOBAL',
+    title: intl.formatMessage({
+      description: 'Library reading mode: follow reader global settings',
+      defaultMessage: 'Follow reader global settings', id: 'KQqaEi',
+    }),
+  },
+  {
+    value: 'WEBTOON',
+    title: intl.formatMessage({
+      description: 'Library reading mode: webtoon vertical scroll',
+      defaultMessage: 'Webtoon (Vertical Scroll)', id: 'cJ3JpC',
+    }),
+  },
+  {
+    value: 'LTR',
+    title: intl.formatMessage({
+      description: 'Library reading mode: left to right',
+      defaultMessage: 'Left to Right (LTR)', id: '0XZV6E',
+    }),
+  },
+  {
+    value: 'RTL',
+    title: intl.formatMessage({
+      description: 'Library reading mode: right to left',
+      defaultMessage: 'Right to Left (RTL)', id: 'Z+C2A5',
+    }),
+  },
+  {
+    value: 'DOUBLE_LTR',
+    title: intl.formatMessage({
+      description: 'Library reading mode: double page LTR',
+      defaultMessage: 'Double Page (LTR)', id: 'SnWaiq',
+    }),
+  },
+  {
+    value: 'DOUBLE_RTL',
+    title: intl.formatMessage({
+      description: 'Library reading mode: double page RTL',
+      defaultMessage: 'Double Page (RTL)', id: 'WMtxCA',
+    }),
+  },
+])
 
 const scanDepthOptions = computed(() => [
   {

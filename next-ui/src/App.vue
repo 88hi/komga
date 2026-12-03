@@ -6,6 +6,7 @@
     <DialogConfirmEditInstance />
     <DialogConfirmInstance />
     <DialogSimpleInstance />
+    <ReaderModal />
   </v-app>
 </template>
 

@@ -2713,5 +2713,38 @@
   },
   "hZ5t3G": {
     "defaultMessage": "自动递归（所有包含漫画的目录）"
+  },
+  "+dUAnh": {
+    "defaultMessage": "书籍海报选择设置"
+  },
+  "7+MBhW": {
+    "defaultMessage": "引用第一本海报（极速扫描）"
+  },
+  "v0WvrO": {
+    "defaultMessage": "用各自的第一张图作为海报"
+  },
+  "zeOIKQ": {
+    "defaultMessage": "已添加文件夹（可添加多个文件夹）："
+  },
+  "X4G0hn": {
+    "defaultMessage": "阅读模式设置"
+  },
+  "KQqaEi": {
+    "defaultMessage": "跟随阅读器当前设置"
+  },
+  "cJ3JpC": {
+    "defaultMessage": "条漫模式（竖向连续滚动）"
+  },
+  "0XZV6E": {
+    "defaultMessage": "左右分页（从左到右 →）"
+  },
+  "Z+C2A5": {
+    "defaultMessage": "左右分页（从右到左 ← 日漫）"
+  },
+  "SnWaiq": {
+    "defaultMessage": "双页跨页（从左到右 →）"
+  },
+  "WMtxCA": {
+    "defaultMessage": "双页跨页（从右到左 ←）"
   }
 }

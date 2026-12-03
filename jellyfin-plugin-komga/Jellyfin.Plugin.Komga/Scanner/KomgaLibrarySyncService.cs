@@ -88,7 +88,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
             foreach (var lib in booksLibs)
             {
                 ct.ThrowIfCancellationRequested();
-                await ScanSingleLibraryInternalAsync(lib.Id, lib.Name, lib.Roots, lib.ScanDepth, forceAnalyze, ct).ConfigureAwait(false);
+                await ScanSingleLibraryInternalAsync(lib.Id, lib.Name, lib.Roots, lib.ScanDepth, forceAnalyze, ct, lib.PosterMode).ConfigureAwait(false);
             }
         }
         finally
@@ -111,7 +111,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
             var target = booksLibs.FirstOrDefault(l => string.Equals(l.Id, libraryId, StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrEmpty(target.Id))
             {
-                await ScanSingleLibraryInternalAsync(target.Id, target.Name, target.Roots, target.ScanDepth, forceAnalyze, ct).ConfigureAwait(false);
+                await ScanSingleLibraryInternalAsync(target.Id, target.Name, target.Roots, target.ScanDepth, forceAnalyze, ct, target.PosterMode).ConfigureAwait(false);
             }
         }
         finally
@@ -122,7 +122,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
         }
     }
 
-    private List<(string Id, string Name, List<string> Roots, int ScanDepth)> GetLibrariesToScan()
+    private List<(string Id, string Name, List<string> Roots, int ScanDepth, string PosterMode)> GetLibrariesToScan()
     {
         if (Plugin.Instance?.Configuration.AutoSyncJellyfinBooks == true)
         {
@@ -150,7 +150,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
         }
 
         return _db.GetLibraries()
-            .Select(l => (l.Dto.Id, l.Dto.Name, l.Roots, l.Dto.ScanDepth))
+            .Select(l => (l.Dto.Id, l.Dto.Name, l.Roots, l.Dto.ScanDepth, l.Dto.PosterMode))
             .ToList();
     }
 
@@ -224,10 +224,12 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
         List<string> roots,
         int scanDepth,
         bool forceAnalyze,
-        CancellationToken ct)
+        CancellationToken ct,
+        string posterMode = "FIRST_BOOK")
     {
         var normalizedDepth = KomgaDb.NormalizeScanDepth(scanDepth);
-        _logger.LogInformation("Scanning Komga library {Name} ({Id}) with depth={Depth}", libraryName, libraryId, normalizedDepth);
+        var extractEachBookPoster = string.Equals(posterMode, "OWN_FIRST_PAGE", StringComparison.OrdinalIgnoreCase);
+        _logger.LogInformation("Scanning Komga library {Name} ({Id}) with depth={Depth}, posterMode={PosterMode}", libraryName, libraryId, normalizedDepth, posterMode);
 
         var existingSeries = _db.GetAllSeriesRows(new[] { libraryId })
             .ToDictionary(s => s.Id, s => s, StringComparer.OrdinalIgnoreCase);
@@ -257,6 +259,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
                 existingBooks,
                 activeBookIds,
                 forceAnalyze,
+                extractEachBookPoster,
                 thumbHeight,
                 ct);
             _db.UpsertSeries(seriesRow);
@@ -282,6 +285,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
                 existingBooks,
                 activeBookIds,
                 forceAnalyze,
+                extractEachBookPoster,
                 thumbHeight,
                 ct);
             _db.UpsertSeries(seriesRow);
@@ -376,6 +380,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
         Dictionary<string, KomgaBookRow> existingBooks,
         HashSet<string> activeBookIds,
         bool forceAnalyze,
+        bool extractEachBookPoster,
         int thumbHeight,
         CancellationToken ct)
     {
@@ -418,7 +423,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
             activeBookIds.Add(bookId);
 
             existingBooks.TryGetValue(bookId, out var prevBook);
-            var isFirstBook = i == 0;
+            var shouldGenerateThumb = i == 0 || extractEachBookPoster;
             var fileUnchanged = !forceAnalyze
                 && prevBook is not null
                 && prevBook.SizeBytes == fi.Length
@@ -450,8 +455,8 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
                     });
                 }
 
-                // Only ensure poster thumbnail on the first book of the series
-                if (isFirstBook && _db.GetThumbnails("BOOK", bookId).Count == 0)
+                // Extract poster for 1st book (or every book when library posterMode is OWN_FIRST_PAGE)
+                if (shouldGenerateThumb && _db.GetThumbnails("BOOK", bookId).Count == 0)
                 {
                     EnsureFirstBookThumbnail(bookId, fi.FullName, thumbHeight);
                 }
@@ -461,7 +466,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
             // Ultra-fast simplified scan:
             // - Use filename (without extension) as book name/title
             // - Do NOT open/decompress every archive during scan; pages are indexed lazily on first read
-            // - Only extract cover poster from the 1st book of each series; other books share that poster
+            // - Poster extraction follows library PosterMode (1st book only or each book's 1st image)
             var baseName = Path.GetFileNameWithoutExtension(fi.Name);
             var preservedPages = !forceAnalyze && prevBook is not null && prevBook.SizeBytes == fi.Length
                 ? prevBook.Pages
@@ -525,7 +530,7 @@ public class KomgaLibrarySyncService : IHostedService, ILibraryPostScanTask
 
             _db.UpsertBook(bookRow);
 
-            if (isFirstBook)
+            if (shouldGenerateThumb)
             {
                 EnsureFirstBookThumbnail(bookId, fi.FullName, thumbHeight);
             }

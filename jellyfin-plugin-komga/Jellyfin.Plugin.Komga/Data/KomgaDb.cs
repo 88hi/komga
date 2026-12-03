@@ -110,7 +110,9 @@ public class KomgaDb
                 roots_json TEXT NOT NULL,
                 unavailable INTEGER NOT NULL DEFAULT 0,
                 scan_depth INTEGER NOT NULL DEFAULT 1,
-                sort_order INTEGER NOT NULL DEFAULT 0
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                poster_mode TEXT NOT NULL DEFAULT 'FIRST_BOOK',
+                reading_mode TEXT NOT NULL DEFAULT 'FOLLOW_GLOBAL'
             );
 
             CREATE TABLE IF NOT EXISTS series (
@@ -250,6 +252,20 @@ public class KomgaDb
             alter.CommandText = "ALTER TABLE libraries ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0";
             alter.ExecuteNonQuery();
         }
+
+        if (!cols.Contains("poster_mode"))
+        {
+            using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE libraries ADD COLUMN poster_mode TEXT NOT NULL DEFAULT 'FIRST_BOOK'";
+            alter.ExecuteNonQuery();
+        }
+
+        if (!cols.Contains("reading_mode"))
+        {
+            using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE libraries ADD COLUMN reading_mode TEXT NOT NULL DEFAULT 'FOLLOW_GLOBAL'";
+            alter.ExecuteNonQuery();
+        }
     }
 
     private static string ToIso(DateTime dt) => dt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
@@ -286,6 +302,21 @@ public class KomgaDb
         _ => 1,
     };
 
+    public static string NormalizePosterMode(string? mode) =>
+        string.Equals(mode?.Trim(), "OWN_FIRST_PAGE", StringComparison.OrdinalIgnoreCase)
+            ? "OWN_FIRST_PAGE"
+            : "FIRST_BOOK";
+
+    public static string NormalizeReadingMode(string? mode) => mode?.Trim().ToUpperInvariant() switch
+    {
+        "WEBTOON" => "WEBTOON",
+        "LTR" => "LTR",
+        "RTL" => "RTL",
+        "DOUBLE_LTR" => "DOUBLE_LTR",
+        "DOUBLE_RTL" => "DOUBLE_RTL",
+        _ => "FOLLOW_GLOBAL",
+    };
+
     public void SyncLibraries(IReadOnlyList<(string Id, string Name, List<string> Roots)> libraries)
     {
         using var conn = OpenConnection();
@@ -298,8 +329,8 @@ public class KomgaDb
             using var upCmd = conn.CreateCommand();
             upCmd.Transaction = tx;
             upCmd.CommandText = """
-                INSERT INTO libraries (id, name, root, roots_json, unavailable, scan_depth, sort_order)
-                VALUES ($id, $name, $root, $rootsJson, $unavailable, 1, 0)
+                INSERT INTO libraries (id, name, root, roots_json, unavailable, scan_depth, sort_order, poster_mode, reading_mode)
+                VALUES ($id, $name, $root, $rootsJson, $unavailable, 1, 0, 'FIRST_BOOK', 'FOLLOW_GLOBAL')
                 ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     root = excluded.root,
@@ -317,10 +348,18 @@ public class KomgaDb
         tx.Commit();
     }
 
-    public LibraryDto CreateLibrary(string name, List<string> roots, int scanDepth = 1, string? customId = null)
+    public LibraryDto CreateLibrary(
+        string name,
+        List<string> roots,
+        int scanDepth = 1,
+        string? customId = null,
+        string? posterMode = null,
+        string? readingMode = null)
     {
         var normalizedRoots = NormalizeRoots(null, roots);
         var normalizedDepth = NormalizeScanDepth(scanDepth);
+        var normalizedPosterMode = NormalizePosterMode(posterMode);
+        var normalizedReadingMode = NormalizeReadingMode(readingMode);
         var primaryRoot = normalizedRoots.FirstOrDefault() ?? string.Empty;
         var unavailable = normalizedRoots.Count == 0 || normalizedRoots.All(r => !Directory.Exists(r));
         var id = string.IsNullOrWhiteSpace(customId) ? Guid.NewGuid().ToString("N")[..16] : customId;
@@ -335,8 +374,8 @@ public class KomgaDb
 
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO libraries (id, name, root, roots_json, unavailable, scan_depth, sort_order)
-            VALUES ($id, $name, $root, $rootsJson, $unavailable, $scanDepth, $sortOrder)
+            INSERT INTO libraries (id, name, root, roots_json, unavailable, scan_depth, sort_order, poster_mode, reading_mode)
+            VALUES ($id, $name, $root, $rootsJson, $unavailable, $scanDepth, $sortOrder, $posterMode, $readingMode)
             """;
         cmd.Parameters.AddWithValue("$id", id);
         cmd.Parameters.AddWithValue("$name", name.Trim());
@@ -345,12 +384,20 @@ public class KomgaDb
         cmd.Parameters.AddWithValue("$unavailable", unavailable ? 1 : 0);
         cmd.Parameters.AddWithValue("$scanDepth", normalizedDepth);
         cmd.Parameters.AddWithValue("$sortOrder", nextOrder);
+        cmd.Parameters.AddWithValue("$posterMode", normalizedPosterMode);
+        cmd.Parameters.AddWithValue("$readingMode", normalizedReadingMode);
         cmd.ExecuteNonQuery();
 
         return GetLibraryById(id)!.Value.Dto;
     }
 
-    public LibraryDto? UpdateLibrary(string id, string? name, List<string>? roots, int? scanDepth)
+    public LibraryDto? UpdateLibrary(
+        string id,
+        string? name,
+        List<string>? roots,
+        int? scanDepth,
+        string? posterMode = null,
+        string? readingMode = null)
     {
         var existing = GetLibraryById(id);
         if (existing is null) return null;
@@ -358,6 +405,8 @@ public class KomgaDb
         var newName = string.IsNullOrWhiteSpace(name) ? existing.Value.Dto.Name : name.Trim();
         var newRoots = roots is not null ? NormalizeRoots(null, roots) : existing.Value.Roots;
         var newDepth = scanDepth.HasValue ? NormalizeScanDepth(scanDepth) : existing.Value.Dto.ScanDepth;
+        var newPosterMode = posterMode is not null ? NormalizePosterMode(posterMode) : existing.Value.Dto.PosterMode;
+        var newReadingMode = readingMode is not null ? NormalizeReadingMode(readingMode) : existing.Value.Dto.ReadingMode;
         var primaryRoot = newRoots.FirstOrDefault() ?? string.Empty;
         var unavailable = newRoots.Count == 0 || newRoots.All(r => !Directory.Exists(r));
 
@@ -369,7 +418,9 @@ public class KomgaDb
                 root = $root,
                 roots_json = $rootsJson,
                 unavailable = $unavailable,
-                scan_depth = $scanDepth
+                scan_depth = $scanDepth,
+                poster_mode = $posterMode,
+                reading_mode = $readingMode
             WHERE id = $id
             """;
         cmd.Parameters.AddWithValue("$id", id);
@@ -378,9 +429,55 @@ public class KomgaDb
         cmd.Parameters.AddWithValue("$rootsJson", JsonSerializer.Serialize(newRoots, JsonOptions));
         cmd.Parameters.AddWithValue("$unavailable", unavailable ? 1 : 0);
         cmd.Parameters.AddWithValue("$scanDepth", newDepth);
+        cmd.Parameters.AddWithValue("$posterMode", newPosterMode);
+        cmd.Parameters.AddWithValue("$readingMode", newReadingMode);
         cmd.ExecuteNonQuery();
 
         return GetLibraryById(id)?.Dto;
+    }
+
+    public void ClearGeneratedBookThumbnailsForLibrary(string libraryId)
+    {
+        using var conn = OpenConnection();
+        var thumbIds = new List<string>();
+        var filesToDelete = new List<string>();
+
+        using (var q = conn.CreateCommand())
+        {
+            q.CommandText = """
+                SELECT t.id, t.file_path
+                FROM thumbnails t
+                INNER JOIN books b ON t.owner_id = b.id
+                WHERE t.owner_type = 'BOOK' AND t.type = 'GENERATED' AND b.library_id = $libId
+                """;
+            q.Parameters.AddWithValue("$libId", libraryId);
+            using var reader = q.ExecuteReader();
+            while (reader.Read())
+            {
+                thumbIds.Add(reader.GetString(0));
+                filesToDelete.Add(reader.GetString(1));
+            }
+        }
+
+        if (thumbIds.Count > 0)
+        {
+            using var delCmd = conn.CreateCommand();
+            var tp = string.Join(",", thumbIds.Select((_, idx) => $"$t{idx}"));
+            delCmd.CommandText = $"DELETE FROM thumbnails WHERE id IN ({tp})";
+            for (var i = 0; i < thumbIds.Count; i++) delCmd.Parameters.AddWithValue($"$t{i}", thumbIds[i]);
+            delCmd.ExecuteNonQuery();
+        }
+
+        foreach (var f in filesToDelete)
+        {
+            try
+            {
+                if (File.Exists(f)) File.Delete(f);
+            }
+            catch
+            {
+            }
+        }
     }
 
     public bool DeleteLibrary(string id)
@@ -467,7 +564,7 @@ public class KomgaDb
         var result = new List<(LibraryDto, List<string>)>();
         using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, name, root, roots_json, unavailable, scan_depth FROM libraries ORDER BY sort_order ASC, name COLLATE NOCASE ASC";
+        cmd.CommandText = "SELECT id, name, root, roots_json, unavailable, scan_depth, poster_mode, reading_mode FROM libraries ORDER BY sort_order ASC, name COLLATE NOCASE ASC";
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
@@ -482,6 +579,8 @@ public class KomgaDb
                 Root = primaryRoot,
                 Roots = roots,
                 ScanDepth = reader.GetInt32(5),
+                PosterMode = reader.IsDBNull(6) ? "FIRST_BOOK" : NormalizePosterMode(reader.GetString(6)),
+                ReadingMode = reader.IsDBNull(7) ? "FOLLOW_GLOBAL" : NormalizeReadingMode(reader.GetString(7)),
                 Unavailable = unavailable,
             };
             result.Add((dto, roots));
@@ -494,7 +593,7 @@ public class KomgaDb
     {
         using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, name, root, roots_json, unavailable, scan_depth FROM libraries WHERE id = $id";
+        cmd.CommandText = "SELECT id, name, root, roots_json, unavailable, scan_depth, poster_mode, reading_mode FROM libraries WHERE id = $id";
         cmd.Parameters.AddWithValue("$id", id);
         using var reader = cmd.ExecuteReader();
         if (!reader.Read()) return null;
@@ -510,6 +609,8 @@ public class KomgaDb
             Root = primaryRoot,
             Roots = roots,
             ScanDepth = reader.GetInt32(5),
+            PosterMode = reader.IsDBNull(6) ? "FIRST_BOOK" : NormalizePosterMode(reader.GetString(6)),
+            ReadingMode = reader.IsDBNull(7) ? "FOLLOW_GLOBAL" : NormalizeReadingMode(reader.GetString(7)),
             Unavailable = unavailable,
         };
         return (dto, roots);

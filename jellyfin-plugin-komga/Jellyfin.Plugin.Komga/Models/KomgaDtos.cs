@@ -33,6 +33,8 @@ public class LibraryDto
     public string Root { get; set; } = string.Empty;
     public List<string> Roots { get; set; } = new();
     public int ScanDepth { get; set; } = 1;
+    public string PosterMode { get; set; } = "FIRST_BOOK";
+    public string ReadingMode { get; set; } = "FOLLOW_GLOBAL";
     public bool Unavailable { get; set; }
     public bool ScanForceModifiedTime { get; set; }
     public bool ScanOnStartup { get; set; }
@@ -525,6 +527,8 @@ public class LibraryCreationDto
     public string? Root { get; set; }
     public List<string>? Roots { get; set; }
     public int? ScanDepth { get; set; }
+    public string? PosterMode { get; set; }
+    public string? ReadingMode { get; set; }
 }
 
 public class LibraryUpdateDto
@@ -533,6 +537,8 @@ public class LibraryUpdateDto
     public string? Root { get; set; }
     public List<string>? Roots { get; set; }
     public int? ScanDepth { get; set; }
+    public string? PosterMode { get; set; }
+    public string? ReadingMode { get; set; }
 }
 
 public class LibraryReorderDto

@@ -149,11 +149,18 @@ export function useLibraryActions(
         props: { createMode: false },
       },
     }
-    const current = toValue(library) as LibraryDto & { roots?: string[]; scanDepth?: number }
+    const current = toValue(library) as LibraryDto & {
+      roots?: string[]
+      scanDepth?: number
+      posterMode?: string
+      readingMode?: string
+    }
     dialogConfirmEdit.value.record = {
       ...current,
       roots: [...(current.roots?.length ? current.roots : current.root ? [current.root] : [])],
       scanDepth: current.scanDepth ?? 1,
+      posterMode: current.posterMode ?? 'FIRST_BOOK',
+      readingMode: current.readingMode ?? 'FOLLOW_GLOBAL',
     }
     dialogConfirmEdit.value.callback = (
       result: DialogResult,
@@ -170,6 +177,8 @@ export function useLibraryActions(
       const updatedLib = dialogConfirmEdit.value.record as LibraryDto & {
         roots?: string[]
         scanDepth?: number
+        posterMode?: string
+        readingMode?: string
       }
       if (updatedLib.root && !updatedLib.roots?.includes(updatedLib.root)) {
         updatedLib.roots = [updatedLib.root, ...(updatedLib.roots ?? [])]

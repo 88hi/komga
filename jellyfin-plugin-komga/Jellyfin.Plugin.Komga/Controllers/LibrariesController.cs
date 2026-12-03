@@ -63,7 +63,12 @@ public class LibrariesController : KomgaControllerBase
             return BadRequest(new { message = "请至少选择一个书籍文件夹" });
         }
 
-        var created = _db.CreateLibrary(dto.Name, roots, dto.ScanDepth ?? 1);
+        var created = _db.CreateLibrary(
+            dto.Name,
+            roots,
+            dto.ScanDepth ?? 1,
+            posterMode: dto.PosterMode,
+            readingMode: dto.ReadingMode);
         _sse.Publish("LibraryAdded", new { libraryId = created.Id });
         _syncService.QueueScanLibrary(created.Id, forceAnalyze: false);
         return Ok(created);
@@ -89,11 +94,27 @@ public class LibrariesController : KomgaControllerBase
             }
         }
 
-        var updated = _db.UpdateLibrary(libraryId, dto.Name, newRoots, dto.ScanDepth);
+        var updated = _db.UpdateLibrary(
+            libraryId,
+            dto.Name,
+            newRoots,
+            dto.ScanDepth,
+            dto.PosterMode,
+            dto.ReadingMode);
         if (updated is null) return NotFound();
 
+        var posterModeChanged = dto.PosterMode is not null
+            && !string.Equals(updated.PosterMode, existing.Value.Dto.PosterMode, StringComparison.OrdinalIgnoreCase);
+
+        if (posterModeChanged)
+        {
+            _db.ClearGeneratedBookThumbnailsForLibrary(libraryId);
+        }
+
         _sse.Publish("LibraryChanged", new { libraryId });
-        if (newRoots is not null || (dto.ScanDepth.HasValue && dto.ScanDepth.Value != existing.Value.Dto.ScanDepth))
+        if (newRoots is not null
+            || (dto.ScanDepth.HasValue && dto.ScanDepth.Value != existing.Value.Dto.ScanDepth)
+            || posterModeChanged)
         {
             _syncService.QueueScanLibrary(libraryId, forceAnalyze: false);
         }
