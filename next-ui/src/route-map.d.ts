@@ -225,6 +225,13 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    '/reader': RouteRecordInfo<
+      '/reader',
+      '/reader',
+      Record<never, never>,
+      Record<never, never>,
+      | '/reader/[id]'
+    >,
     '/reader/[id]': RouteRecordInfo<
       '/reader/[id]',
       '/reader/:id',
@@ -528,6 +535,15 @@ declare module 'vue-router/auto-routes' {
         | '/media/missing-posters'
       views:
         | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/reader.vue': {
+      routes:
+        | '/reader'
+        | '/reader/[id]'
+      views:
+        | 'default'
       pathParamNames:
         | never
     }
