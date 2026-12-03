@@ -86,6 +86,13 @@ public partial class KomgaMiddleware
                 return;
             }
 
+            // Rewrite manifest.json so Chrome/Edge PWA "Install Komga" uses /komga/ scope (standalone frameless popups)
+            if (string.Equals(subPath, "manifest.json", StringComparison.OrdinalIgnoreCase))
+            {
+                await ServeManifestJsonAsync(context).ConfigureAwait(false);
+                return;
+            }
+
             // EmbeddedResource names convert '/' to '.' and '-' in folder names to '_' in MSBuild
             var resourceKey = ResolveResourceName(subPath);
             if (resourceKey is not null)
@@ -229,6 +236,31 @@ public partial class KomgaMiddleware
             ? "public, max-age=31536000, immutable"
             : "no-store, no-cache";
         await stream.CopyToAsync(context.Response.Body).ConfigureAwait(false);
+    }
+
+    private async Task ServeManifestJsonAsync(HttpContext context)
+    {
+        if (!_uiResources.TryGetValue("manifest.json", out var manifestRes))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        using var stream = _assembly.GetManifestResourceStream(manifestRes);
+        if (stream is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var json = await reader.ReadToEndAsync().ConfigureAwait(false);
+        json = json.Replace("\"start_url\": \".\"", "\"start_url\": \"/komga/\", \"scope\": \"/komga/\", \"id\": \"/komga/\"");
+
+        context.Response.StatusCode = StatusCodes.Status200OK;
+        context.Response.ContentType = "application/manifest+json; charset=utf-8";
+        context.Response.Headers.CacheControl = "no-store, no-cache";
+        await context.Response.WriteAsync(json, Encoding.UTF8).ConfigureAwait(false);
     }
 
     private async Task ServeIndexHtmlAsync(HttpContext context)

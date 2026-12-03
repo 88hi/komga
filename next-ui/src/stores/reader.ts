@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import type { Router } from 'vue-router'
 import { bookReaderRoute, bookReaderUrl } from '@/api/links'
 
-export type ReaderOpenBehavior = 'popup' | 'modal' | 'page'
+export type ReaderOpenBehavior = 'popup' | 'pip' | 'modal' | 'page'
 
 export interface OpenReaderOptions {
   incognito?: boolean
@@ -18,7 +18,28 @@ export interface PopupWindowBounds {
   top: number
 }
 
+interface DocumentPiPWindowLike {
+  requestWindow(options: {
+    width?: number
+    height?: number
+    disallowReturnToOpener?: boolean
+  }): Promise<Window>
+}
+
 export const POPUP_BOUNDS_STORAGE_KEY = 'komga-next-popup-bounds-v1'
+export const PIP_BOUNDS_STORAGE_KEY = 'komga-next-pip-bounds-v1'
+
+export function isDocumentPiPSupported(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    const topWin = (window.top ?? window) as Window & {
+      documentPictureInPicture?: DocumentPiPWindowLike
+    }
+    return typeof topWin?.documentPictureInPicture?.requestWindow === 'function'
+  } catch {
+    return false
+  }
+}
 
 export function getSavedPopupBounds(): PopupWindowBounds {
   const availW = typeof window !== 'undefined' ? window.screen?.availWidth || window.innerWidth || 1280 : 1280
@@ -114,6 +135,99 @@ export function openStandalonePopupWindow(
   return null
 }
 
+function getSavedPipSize(): { width: number; height: number } {
+  const availW = typeof window !== 'undefined' ? window.screen?.availWidth || 1280 : 1280
+  const availH = typeof window !== 'undefined' ? window.screen?.availHeight || 860 : 860
+  const defW = Math.max(420, Math.round(availW * 0.72))
+  const defH = Math.max(420, Math.round(availH * 0.76))
+  try {
+    const raw = window.localStorage.getItem(PIP_BOUNDS_STORAGE_KEY)
+    if (!raw) return { width: defW, height: defH }
+    const parsed = JSON.parse(raw) as { width?: number; height?: number }
+    return {
+      width: Math.max(340, Math.min(availW, Number(parsed.width) || defW)),
+      height: Math.max(340, Math.min(availH, Number(parsed.height) || defH)),
+    }
+  } catch {
+    return { width: defW, height: defH }
+  }
+}
+
+export function openPipWindow(
+  bookId: string,
+  options: OpenReaderOptions = {},
+  onFallback?: () => void,
+): void {
+  if (typeof window === 'undefined') {
+    onFallback?.()
+    return
+  }
+
+  let pipApi: DocumentPiPWindowLike | undefined
+  try {
+    const topWin = (window.top ?? window) as Window & {
+      documentPictureInPicture?: DocumentPiPWindowLike
+    }
+    pipApi = topWin?.documentPictureInPicture
+  } catch {
+    pipApi = undefined
+  }
+
+  const url = bookReaderUrl(
+    bookId,
+    false,
+    Boolean(options.incognito),
+    options.readListId,
+    false,
+    options.initialPage,
+    true,
+  )
+
+  if (!pipApi || !url) {
+    onFallback?.()
+    return
+  }
+
+  const size = getSavedPipSize()
+  void pipApi
+    .requestWindow({
+      width: size.width,
+      height: size.height,
+      disallowReturnToOpener: true,
+    })
+    .then((pipWin) => {
+      pipWin.document.title = 'Komga 阅读器'
+      const style = pipWin.document.createElement('style')
+      style.textContent =
+        'html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000;}'
+      pipWin.document.head.appendChild(style)
+
+      const frame = pipWin.document.createElement('iframe')
+      frame.src = url
+      frame.allowFullscreen = true
+      frame.style.cssText = 'width:100%;height:100%;border:0;display:block;'
+      pipWin.document.body.appendChild(frame)
+
+      const savePipSize = () => {
+        if (pipWin.innerWidth >= 280 && pipWin.innerHeight >= 280) {
+          try {
+            window.localStorage.setItem(
+              PIP_BOUNDS_STORAGE_KEY,
+              JSON.stringify({ width: pipWin.innerWidth, height: pipWin.innerHeight }),
+            )
+          } catch {
+            // ignore
+          }
+        }
+      }
+      pipWin.addEventListener('resize', savePipSize)
+      pipWin.addEventListener('pagehide', savePipSize)
+    })
+    .catch(() => {
+      onFallback?.()
+    })
+}
+
 export const useReaderStore = defineStore('reader', () => {
   const defaultOpenMode = useStorage<ReaderOpenBehavior>(
     'komga-next-reader-open-mode-v3',
@@ -137,10 +251,16 @@ export const useReaderStore = defineStore('reader', () => {
 
   function launchBook(id: string, router: Router, options: OpenReaderOptions = {}) {
     if (!id) return
+    if (defaultOpenMode.value === 'pip') {
+      openPipWindow(id, options, () => {
+        const popup = openStandalonePopupWindow(id, options)
+        if (!popup) openBook(id, options)
+      })
+      return
+    }
     if (defaultOpenMode.value === 'popup') {
       const popup = openStandalonePopupWindow(id, options)
       if (popup) return
-      // Fallback to in-app floating modal if browser blocked popup
       openBook(id, options)
       return
     }

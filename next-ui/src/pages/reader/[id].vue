@@ -32,16 +32,18 @@ const initialPage = computed(() => {
   const raw = Number(route.query.page)
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : undefined
 })
+const isPipWindow = computed(() => route.query.pip === '1')
 const isPopupWindow = computed(
   () =>
     route.query.popup === '1' ||
+    isPipWindow.value ||
     (typeof window !== 'undefined' && window.opener !== null && window.name === 'komgaReaderPopup'),
 )
 
 let canPersistBounds = false
 
 function persistBoundsIfPopup() {
-  if (!isPopupWindow.value || !canPersistBounds) return
+  if (!isPopupWindow.value || isPipWindow.value || !canPersistBounds) return
   savePopupBoundsFromWindow()
 }
 
@@ -53,6 +55,15 @@ const onWindowResize = () => {
 function onBookLoaded(book: BookDto) {
   const title = book.oneshot ? book.metadata.title : `${book.seriesTitle} — ${book.metadata.title}`
   document.title = `${title} - Komga`
+  if (isPipWindow.value) {
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.document.title = document.title
+      }
+    } catch {
+      // ignore cross-context
+    }
+  }
 }
 
 function closeReader() {
@@ -60,9 +71,18 @@ function closeReader() {
   if (document.fullscreenElement) {
     void document.exitFullscreen?.()
   }
+  if (isPipWindow.value) {
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.close()
+        return
+      }
+    } catch {
+      // fallback
+    }
+  }
   if (isPopupWindow.value) {
     window.close()
-    // Fallback if browser disallows window.close()
     if (!window.closed) {
       if (window.history.length > 1) router.back()
       else void router.push({ name: '/book/[id]', params: { id: bookId.value } })

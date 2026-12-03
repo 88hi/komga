@@ -52,6 +52,12 @@ describe('useReaderStore', () => {
     expect(store.bookId).toBe('book-2')
     store.close()
 
+    // Switch to PiP mode (falls back cleanly when documentPictureInPicture is absent)
+    openSpy.mockReturnValue(fakePopup)
+    store.defaultOpenMode = 'pip'
+    store.launchBook('book-pip', mockRouter)
+    expect(openSpy).toHaveBeenCalledTimes(3)
+
     // Full-page route mode
     store.defaultOpenMode = 'page'
     store.launchBook('book-3', mockRouter)

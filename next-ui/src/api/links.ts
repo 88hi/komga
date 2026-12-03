@@ -8,10 +8,12 @@ export function bookReaderUrl(
   readListId?: string,
   popup: boolean = false,
   page?: number,
+  pip: boolean = false,
 ): string | undefined {
   if (bookId) {
     let url = `${ApiBaseUrl.noSlash}/reader/${bookId}?incognito=${incognito}`
     if (popup) url += '&popup=1'
+    if (pip) url += '&pip=1'
     if (page && page > 1) url += `&page=${Math.floor(page)}`
     if (readListId) url += `&context=READLIST&contextId=${encodeURIComponent(readListId)}`
     return url

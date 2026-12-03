@@ -211,6 +211,21 @@
       >
         {{ quickModeLabel }}
       </button>
+      <template v-if="!embedded">
+        <span class="komga-hud-sep" />
+        <button
+          type="button"
+          class="komga-hud-btn"
+          title="全屏隐藏浏览器双顶栏 (快捷键 F)"
+          @click="toggleFullscreen"
+        >
+          <v-icon
+            :icon="isFullscreen ? 'i-mdi:fullscreen-exit' : 'i-mdi:fullscreen'"
+            size="14"
+          />
+          {{ isFullscreen ? '退出全屏' : '隐藏顶栏' }}
+        </button>
+      </template>
       <span class="komga-hud-sep" />
       <button
         type="button"
@@ -514,37 +529,29 @@
 
         <div class="komga-reader-panel-body pa-3">
           <!-- Section 1: Mode & Direction -->
-          <div class="text-overline text-primary mb-1">打开方式</div>
+          <div class="text-overline text-primary mb-1">打开方式与顶栏隐藏</div>
 
-          <v-btn-toggle
+          <v-select
             v-model="readerStore.defaultOpenMode"
-            mandatory
+            :items="openModeOptions"
+            density="compact"
+            hide-details
+            variant="outlined"
+            class="mb-2"
+          />
+
+          <v-switch
+            v-if="!embedded"
+            v-model="settings.autoFullscreen"
             color="primary"
             density="compact"
-            class="w-100 mb-3"
-          >
-            <v-btn
-              value="popup"
-              size="small"
-              class="flex-1-1"
-            >
-              独立弹窗
-            </v-btn>
-            <v-btn
-              value="modal"
-              size="small"
-              class="flex-1-1"
-            >
-              页内浮窗
-            </v-btn>
-            <v-btn
-              value="page"
-              size="small"
-              class="flex-1-1"
-            >
-              当前整页
-            </v-btn>
-          </v-btn-toggle>
+            hide-details
+            label="点击或翻页时自动全屏（隐藏浏览器两个顶栏）"
+          />
+
+          <div class="text-caption text-medium-emphasis mb-3">
+            注：按 F 或点「隐藏顶栏」可全屏隐藏浏览器双栏；选「无栏小窗 (PiP)」可在 localhost/HTTPS 下自动去掉白色地址栏。
+          </div>
 
           <div class="text-overline text-primary mb-1">阅读模式与方向</div>
 
@@ -993,6 +1000,7 @@ interface ReaderSettings {
   swipeFlip: boolean
   autoNextChapter: boolean
   autoHideToolbars: boolean
+  autoFullscreen: boolean
   showPageIndicator: boolean
   preloadPages: number
   background: string
@@ -1018,6 +1026,7 @@ const DEFAULT_SETTINGS: ReaderSettings = {
   swipeFlip: true,
   autoNextChapter: true,
   autoHideToolbars: false,
+  autoFullscreen: false,
   showPageIndicator: true,
   preloadPages: 3,
   background: '#000000',
@@ -1026,6 +1035,13 @@ const DEFAULT_SETTINGS: ReaderSettings = {
   sepia: 0,
   grayscale: false,
 }
+
+const openModeOptions = [
+  { value: 'popup', title: '独立弹窗（浏览器外窗口·记住尺寸）' },
+  { value: 'pip', title: '无栏小窗 PiP（独立于浏览器·隐藏地址栏）' },
+  { value: 'modal', title: '页内浮动窗口（无浏览器顶栏）' },
+  { value: 'page', title: '当前整页打开' },
+]
 
 const props = withDefaults(
   defineProps<{
@@ -1299,7 +1315,13 @@ function prevStep() {
   }
 }
 
+function maybeTriggerAutoFullscreen() {
+  if (!settings.value.autoFullscreen || props.embedded || document.fullscreenElement) return
+  void document.documentElement.requestFullscreen?.().catch(() => {})
+}
+
 function onStageClick(e: MouseEvent) {
+  maybeTriggerAutoFullscreen()
   if (showSettings.value || showExplorer.value) {
     showSettings.value = false
     showExplorer.value = false
@@ -1339,6 +1361,7 @@ function onStageDblClick() {
 }
 
 function onWebtoonClick(e: MouseEvent) {
+  maybeTriggerAutoFullscreen()
   if (showSettings.value || showExplorer.value) {
     showSettings.value = false
     showExplorer.value = false
