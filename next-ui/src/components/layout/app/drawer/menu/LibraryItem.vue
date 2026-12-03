@@ -2,10 +2,31 @@
   <v-list-item
     :title="library.name"
     :to="`/libraries/${library.id}`"
-    prepend-icon="blank"
+    :prepend-icon="rail ? undefined : 'blank'"
   >
+    <KTooltip
+      v-if="rail"
+      activator="parent"
+      location="end"
+      :text="library.name"
+    />
+
     <template
-      v-if="library.unavailable"
+      v-if="rail"
+      #prepend
+    >
+      <v-avatar
+        size="28"
+        rounded="lg"
+        :color="library.unavailable ? 'error' : 'surface-variant'"
+        class="text-caption font-weight-bold"
+      >
+        {{ libraryInitial }}
+      </v-avatar>
+    </template>
+
+    <template
+      v-if="library.unavailable && !rail"
       #subtitle
     >
       <span class="text-error">{{
@@ -17,7 +38,10 @@
       }}</span>
     </template>
 
-    <template #append>
+    <template
+      v-if="!rail"
+      #append
+    >
       <v-icon-btn
         v-if="isAdmin"
         :id="`${id}${library.id}`"
@@ -45,12 +69,14 @@
 import { useCurrentUser } from '@/colada/users'
 import type { LibraryDto } from '@/generated/openapi'
 
-defineProps<{
+const props = defineProps<{
   library: LibraryDto
+  rail?: boolean
 }>()
 
 const { isAdmin } = useCurrentUser()
 const id = useId()
 
 const bottomSheet = ref(false)
+const libraryInitial = computed(() => Array.from(props.library.name.trim())[0]?.toUpperCase() ?? 'L')
 </script>

@@ -5,7 +5,30 @@
     </template>
 
     <template #append>
-      <div class="d-flex ga-2">
+      <div class="d-flex align-center ga-2">
+        <v-btn-toggle
+          v-model="displayMode"
+          mandatory
+          density="compact"
+          variant="outlined"
+          color="primary"
+        >
+          <v-btn
+            value="series"
+            size="small"
+            prepend-icon="i-mdi:bookshelf"
+          >
+            直接显示系列
+          </v-btn>
+          <v-btn
+            value="cards"
+            size="small"
+            prepend-icon="i-mdi:view-grid-outline"
+          >
+            合集卡片
+          </v-btn>
+        </v-btn-toggle>
+
         <PosterSizeSlider />
 
         <PageSizeSelector
@@ -19,7 +42,41 @@
     </template>
   </v-app-bar>
 
+  <div
+    v-if="displayMode === 'series'"
+    class="pt-4"
+  >
+    <CollectionSeriesSection
+      v-for="item in dataItems ?? []"
+      :key="item.id"
+      :collection="item"
+    />
+
+    <div
+      v-if="isBrowsingScroll && hasNextPage"
+      class="d-flex justify-center pb-6"
+    >
+      <v-btn
+        variant="tonal"
+        @click="loadNextPage()"
+      >
+        加载更多合集
+      </v-btn>
+    </div>
+
+    <div
+      v-if="isBrowsingPaged && pageCount > 1"
+      class="d-flex justify-center pb-6"
+    >
+      <v-pagination
+        v-model="page1"
+        :length="pageCount"
+      />
+    </div>
+  </div>
+
   <ItemBrowser
+    v-else
     v-model:page1="page1"
     :paging="appStore.browsingPaging"
     :items="dataItems"
@@ -56,7 +113,10 @@ import { collectionsListQuery, collectionsListQueryInfinite } from '@/colada/col
 import { useSelectionContextualActions } from '@/composables/selection'
 import { BrowsingContextKey } from '@/functions/browsing-context'
 import { useLibraryViewStore } from '@/stores/library-view'
-import { watchImmediate } from '@vueuse/core'
+import { useStorage, watchImmediate } from '@vueuse/core'
+import CollectionSeriesSection from '@/components/collection/CollectionSeriesSection.vue'
+
+const displayMode = useStorage<'series' | 'cards'>('komga-next-collections-display-mode', 'series')
 
 const router = useRouter()
 const route = useRoute('/libraries/[viewId]/collections')

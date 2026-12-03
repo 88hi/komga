@@ -1,7 +1,11 @@
 <template>
   <v-list nav>
-    <LayoutAppDrawerMenuLibraries />
+    <LayoutAppDrawerMenuLibraries :rail="rail" />
   </v-list>
 </template>
 
-<script setup lang="ts"></script>
+<script setup lang="ts">
+defineProps<{
+  rail?: boolean
+}>()
+</script>

@@ -1,15 +1,28 @@
 <template>
   <v-divider />
-  <div class="d-flex align-center text-body-small text-medium-emphasis pa-2">
-    <div class="d-flex ms-auto">
-      <v-btn
-        prepend-icon="i-mdi:help-circle-outline"
-        variant="text"
-        color="grey"
-        size="small"
-        class="text-body-small"
-        href="https://komga.org"
-        target="_blank"
+  <div
+    v-if="rail"
+    class="d-flex justify-center pa-2"
+  >
+    <v-btn
+      icon="i-mdi:help-circle-outline"
+      variant="text"
+      color="grey"
+      size="small"
+      href="https://komga.org"
+      target="_blank"
+      :aria-label="
+        $formatMessage({
+          description: 'Drawer menu footer: documentation link',
+          defaultMessage: 'Documentation',
+          id: 'ccAMWS',
+        })
+      "
+    >
+      <v-icon icon="i-mdi:help-circle-outline" />
+      <KTooltip
+        activator="parent"
+        location="end"
         :text="
           $formatMessage({
             description: 'Drawer menu footer: documentation link',
@@ -18,23 +31,49 @@
           })
         "
       />
-    </div>
+    </v-btn>
   </div>
-  <div
-    v-if="isAdmin"
-    class="d-flex align-center text-body-small text-medium-emphasis pa-2"
-  >
-    <div class="d-flex ms-auto">
-      <BuildCommit class="me-2" />
-      <BuildVersion />
+  <template v-else>
+    <div class="d-flex align-center text-body-small text-medium-emphasis pa-2">
+      <div class="d-flex ms-auto">
+        <v-btn
+          prepend-icon="i-mdi:help-circle-outline"
+          variant="text"
+          color="grey"
+          size="small"
+          class="text-body-small"
+          href="https://komga.org"
+          target="_blank"
+          :text="
+            $formatMessage({
+              description: 'Drawer menu footer: documentation link',
+              defaultMessage: 'Documentation',
+              id: 'ccAMWS',
+            })
+          "
+        />
+      </div>
     </div>
-  </div>
+    <div
+      v-if="isAdmin"
+      class="d-flex align-center text-body-small text-medium-emphasis pa-2"
+    >
+      <div class="d-flex ms-auto">
+        <BuildCommit class="me-2" />
+        <BuildVersion />
+      </div>
+    </div>
+  </template>
 
   <!--  <AppFooter />-->
 </template>
 
 <script setup lang="ts">
 import { useCurrentUser } from '@/colada/users'
+
+defineProps<{
+  rail?: boolean
+}>()
 
 const { isAdmin } = useCurrentUser()
 </script>

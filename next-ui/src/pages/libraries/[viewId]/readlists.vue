@@ -5,7 +5,30 @@
     </template>
 
     <template #append>
-      <div class="d-flex ga-2">
+      <div class="d-flex align-center ga-2">
+        <v-btn-toggle
+          v-model="displayMode"
+          mandatory
+          density="compact"
+          variant="outlined"
+          color="primary"
+        >
+          <v-btn
+            value="books"
+            size="small"
+            prepend-icon="i-mdi:book-multiple"
+          >
+            直接显示书籍
+          </v-btn>
+          <v-btn
+            value="cards"
+            size="small"
+            prepend-icon="i-mdi:view-grid-outline"
+          >
+            列表卡片
+          </v-btn>
+        </v-btn-toggle>
+
         <PosterSizeSlider />
 
         <PageSizeSelector
@@ -19,7 +42,41 @@
     </template>
   </v-app-bar>
 
+  <div
+    v-if="displayMode === 'books'"
+    class="pt-4"
+  >
+    <ReadlistBooksSection
+      v-for="item in dataItems ?? []"
+      :key="item.id"
+      :read-list="item"
+    />
+
+    <div
+      v-if="isBrowsingScroll && hasNextPage"
+      class="d-flex justify-center pb-6"
+    >
+      <v-btn
+        variant="tonal"
+        @click="loadNextPage()"
+      >
+        加载更多阅读列表
+      </v-btn>
+    </div>
+
+    <div
+      v-if="isBrowsingPaged && pageCount > 1"
+      class="d-flex justify-center pb-6"
+    >
+      <v-pagination
+        v-model="page1"
+        :length="pageCount"
+      />
+    </div>
+  </div>
+
   <ItemBrowser
+    v-else
     v-model:page1="page1"
     :paging="appStore.browsingPaging"
     :items="dataItems"
@@ -56,7 +113,10 @@ import { readListsListQuery, readListsListQueryInfinite } from '@/colada/readlis
 import { useSelectionContextualActions } from '@/composables/selection'
 import { BrowsingContextKey } from '@/functions/browsing-context'
 import { useLibraryViewStore } from '@/stores/library-view'
-import { watchImmediate } from '@vueuse/core'
+import { useStorage, watchImmediate } from '@vueuse/core'
+import ReadlistBooksSection from '@/components/readlist/ReadlistBooksSection.vue'
+
+const displayMode = useStorage<'books' | 'cards'>('komga-next-readlists-display-mode', 'books')
 
 const route = useRoute('/libraries/[viewId]/readlists')
 const libraryViewId = route.params.viewId

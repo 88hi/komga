@@ -280,7 +280,7 @@
 
     <!-- Continuous Vertical / Webtoon Mode -->
     <div
-      v-else-if="settings.mode === 'webtoon'"
+      v-else-if="readerMode === 'webtoon'"
       ref="webtoonScrollerRef"
       class="komga-reader-webtoon"
       :style="webtoonContainerStyle"
@@ -360,7 +360,7 @@
           :key="spreadKey"
           class="komga-reader-spread"
           :class="{
-            'komga-reader-spread--rtl': settings.direction === 'rtl',
+            'komga-reader-spread--rtl': readerDirection === 'rtl',
             'komga-reader-spread--fit': settings.fit === 'screen' || settings.fit === 'height',
           }"
           :style="spreadZoomStyle"
@@ -407,7 +407,7 @@
             size="small"
             variant="text"
             title="左翻页"
-            @click="settings.direction === 'rtl' && settings.mode !== 'webtoon' ? nextStep() : prevStep()"
+            @click="readerDirection === 'rtl' && readerMode !== 'webtoon' ? nextStep() : prevStep()"
           />
 
           <span class="text-body-small mx-1 flex-shrink-0">{{ currentPage }}</span>
@@ -432,7 +432,7 @@
             size="small"
             variant="text"
             title="右翻页"
-            @click="settings.direction === 'rtl' && settings.mode !== 'webtoon' ? prevStep() : nextStep()"
+            @click="readerDirection === 'rtl' && readerMode !== 'webtoon' ? prevStep() : nextStep()"
           />
           <v-btn
             icon="i-mdi:page-last"
@@ -556,7 +556,7 @@
           <div class="text-overline text-primary mb-1">阅读模式与方向</div>
 
           <v-btn-toggle
-            v-model="settings.mode"
+            v-model="readerMode"
             mandatory
             color="primary"
             density="compact"
@@ -583,8 +583,8 @@
           </v-btn-toggle>
 
           <v-btn-toggle
-            v-if="settings.mode !== 'webtoon'"
-            v-model="settings.direction"
+            v-if="readerMode !== 'webtoon'"
+            v-model="readerDirection"
             mandatory
             color="primary"
             density="compact"
@@ -605,7 +605,7 @@
           </v-btn-toggle>
 
           <v-switch
-            v-if="settings.mode === 'double'"
+            v-if="readerMode === 'double'"
             v-model="settings.doublePageSpreadOffset"
             color="primary"
             density="compact"
@@ -613,13 +613,20 @@
             label="双页模式首页封面单页显示"
           />
 
-          <v-switch
-            v-model="settings.followLibraryMode"
-            color="primary"
-            density="compact"
-            hide-details
-            label="进入新漫画时优先采用所属库的默认阅读模式"
-          />
+          <div class="d-flex align-center justify-space-between ga-2 mt-2">
+            <span class="text-caption text-medium-emphasis">
+              {{ activeModeSourceLabel }}
+            </span>
+            <v-btn
+              v-if="activeModeSource === 'seriesOverride'"
+              size="x-small"
+              variant="tonal"
+              color="primary"
+              @click="clearCurrentSeriesOverride"
+            >
+              恢复跟随库设置
+            </v-btn>
+          </div>
 
           <v-divider class="my-3" />
 
@@ -659,7 +666,7 @@
             </v-btn>
           </div>
 
-          <template v-if="settings.mode === 'webtoon'">
+          <template v-if="readerMode === 'webtoon'">
             <div class="d-flex align-center justify-space-between text-caption">
               <span>条漫最大宽度（0 = 铺满窗口）</span>
               <span>{{ settings.webtoonMaxWidth === 0 ? '铺满' : `${settings.webtoonMaxWidth}px` }}</span>
@@ -712,7 +719,7 @@
           <div class="text-overline text-primary mb-2">交互与翻页</div>
 
           <v-select
-            v-if="settings.mode !== 'webtoon'"
+            v-if="readerMode !== 'webtoon'"
             v-model="settings.tapZoneMode"
             label="点击翻页区域模式"
             density="compact"
@@ -723,7 +730,7 @@
           />
 
           <v-select
-            v-if="settings.mode !== 'webtoon'"
+            v-if="readerMode !== 'webtoon'"
             v-model="settings.pageTransition"
             label="翻页动画效果"
             density="compact"
@@ -734,7 +741,7 @@
           />
 
           <v-switch
-            v-if="settings.mode !== 'webtoon'"
+            v-if="readerMode !== 'webtoon'"
             v-model="settings.wheelFlip"
             color="primary"
             density="compact"
@@ -743,7 +750,7 @@
           />
 
           <v-switch
-            v-if="settings.mode !== 'webtoon'"
+            v-if="readerMode !== 'webtoon'"
             v-model="settings.swipeFlip"
             color="primary"
             density="compact"
@@ -977,9 +984,15 @@ import {
   komgaGetSeriesById,
   komgaMarkBookReadProgress,
 } from '@/generated/openapi'
+import {
+  resolveReadingMode,
+  type ReaderDirection,
+  type ReaderMode,
+  type ReadingModePreference,
+  type ReadingModeSource,
+} from '@/functions/reading-mode'
 
-export type ReaderMode = 'single' | 'double' | 'webtoon'
-export type ReaderDirection = 'ltr' | 'rtl'
+export type { ReaderMode, ReaderDirection }
 export type ReaderFit = 'screen' | 'width' | 'widthShrinkOnly' | 'height' | 'original'
 export type TapZoneMode = 'direction' | 'ltrFixed' | 'rtlFixed' | 'advanceOnly'
 export type PageTransitionMode = 'none' | 'fade' | 'slide'
@@ -1079,6 +1092,79 @@ const settings = useStorage<ReaderSettings>('komga-next-reader-settings-v2', { .
   mergeDefaults: true,
 })
 
+const seriesReadingOverrides = useStorage<Record<string, ReadingModePreference>>(
+  'komga-next-series-reading-modes-v1',
+  {},
+)
+
+const activeMode = ref<ReaderMode>(settings.value.mode)
+const activeDirection = ref<ReaderDirection>(settings.value.direction)
+const activeModeSource = ref<ReadingModeSource>('global')
+const currentLibraryReadingMode = ref<string | undefined>(undefined)
+const currentSeriesReadingDirection = ref<string | undefined>(undefined)
+
+function applyUserReadingMode(nextMode: ReaderMode, nextDirection: ReaderDirection) {
+  activeMode.value = nextMode
+  activeDirection.value = nextDirection
+
+  const seriesId = book.value?.seriesId
+  if (seriesId) {
+    seriesReadingOverrides.value = {
+      ...seriesReadingOverrides.value,
+      [seriesId]: { mode: nextMode, direction: nextDirection },
+    }
+    activeModeSource.value = 'seriesOverride'
+  }
+
+  const libMode = currentLibraryReadingMode.value?.trim().toUpperCase()
+  if (!libMode || libMode === 'FOLLOW_GLOBAL') {
+    settings.value.mode = nextMode
+    settings.value.direction = nextDirection
+  }
+}
+
+const readerMode = computed<ReaderMode>({
+  get: () => activeMode.value,
+  set: (val) => applyUserReadingMode(val, activeDirection.value),
+})
+
+const readerDirection = computed<ReaderDirection>({
+  get: () => activeDirection.value,
+  set: (val) => applyUserReadingMode(activeMode.value, val),
+})
+
+const activeModeSourceLabel = computed(() => {
+  switch (activeModeSource.value) {
+    case 'seriesOverride':
+      return '当前生效：本系列单独调整（最优先）'
+    case 'library':
+      return '当前生效：所属库默认阅读模式（优先）'
+    case 'seriesMeta':
+      return '当前生效：系列元数据方向'
+    default:
+      return '当前生效：全局默认设置'
+  }
+})
+
+function clearCurrentSeriesOverride() {
+  const seriesId = book.value?.seriesId
+  if (!seriesId) return
+  if (seriesId in seriesReadingOverrides.value) {
+    const next = { ...seriesReadingOverrides.value }
+    delete next[seriesId]
+    seriesReadingOverrides.value = next
+  }
+  const resolved = resolveReadingMode({
+    seriesOverride: undefined,
+    libraryReadingMode: currentLibraryReadingMode.value,
+    seriesReadingDirection: currentSeriesReadingDirection.value,
+    globalFallback: { mode: settings.value.mode, direction: settings.value.direction },
+  })
+  activeMode.value = resolved.mode
+  activeDirection.value = resolved.direction
+  activeModeSource.value = resolved.source
+}
+
 const fitOptions = [
   { value: 'screen', title: '适应窗口（完整显示）' },
   { value: 'width', title: '适应宽度（拉满横宽）' },
@@ -1132,9 +1218,9 @@ const isLightBackground = computed(
 )
 
 const quickModeValue = computed(() => {
-  if (settings.value.mode === 'webtoon') return 'webtoon'
-  if (settings.value.mode === 'double') return 'double'
-  return settings.value.direction === 'rtl' ? 'rtl' : 'ltr'
+  if (readerMode.value === 'webtoon') return 'webtoon'
+  if (readerMode.value === 'double') return 'double'
+  return readerDirection.value === 'rtl' ? 'rtl' : 'ltr'
 })
 
 const quickModeLabel = computed(() => {
@@ -1152,20 +1238,19 @@ const quickModeLabel = computed(() => {
 
 function applyQuickMode(val: string) {
   if (val === 'webtoon') {
-    settings.value.mode = 'webtoon'
+    applyUserReadingMode('webtoon', activeDirection.value)
   } else if (val === 'ltr') {
-    settings.value.mode = 'single'
-    settings.value.direction = 'ltr'
+    applyUserReadingMode('single', 'ltr')
   } else if (val === 'rtl') {
-    settings.value.mode = 'single'
-    settings.value.direction = 'rtl'
+    applyUserReadingMode('single', 'rtl')
   } else if (val === 'double') {
-    settings.value.mode = 'double'
+    applyUserReadingMode('double', activeDirection.value)
   }
 }
 
 function resetSettings() {
   Object.assign(settings.value, { ...DEFAULT_SETTINGS })
+  clearCurrentSeriesOverride()
 }
 
 function isLandscape(pageNum: number): boolean {
@@ -1176,7 +1261,7 @@ function isLandscape(pageNum: number): boolean {
 
 const displayedPageNumbers = computed<number[]>(() => {
   if (pages.value.length === 0) return []
-  if (settings.value.mode !== 'double') return [currentPage.value]
+  if (readerMode.value !== 'double') return [currentPage.value]
 
   const p1 = currentPage.value
   if (p1 === 1 && settings.value.doublePageSpreadOffset) return [1]
@@ -1255,7 +1340,7 @@ function goToPage(pageNum: number) {
   slideDirection.value = clamped >= currentPage.value ? 'forward' : 'backward'
 
   let target = clamped
-  if (settings.value.mode === 'double' && settings.value.doublePageSpreadOffset && target > 1) {
+  if (readerMode.value === 'double' && settings.value.doublePageSpreadOffset && target > 1) {
     if (target % 2 === 1 && !isLandscape(target) && !isLandscape(target - 1)) {
       target = target - 1
     }
@@ -1265,7 +1350,7 @@ function goToPage(pageNum: number) {
   emit('pageChange', target, pages.value.length)
   void saveProgressDebounced(props.bookId, target, pages.value.length)
 
-  if (settings.value.mode === 'webtoon') {
+  if (readerMode.value === 'webtoon') {
     const el = webtoonScrollerRef.value?.querySelector(`[data-page-number="${target}"]`)
     el?.scrollIntoView({ behavior: 'auto' })
   } else if (pagedStageRef.value) {
@@ -1301,7 +1386,7 @@ function prevStep() {
     return
   }
 
-  if (settings.value.mode === 'double') {
+  if (readerMode.value === 'double') {
     const candidate = Math.max(1, currentPage.value - 2)
     if (settings.value.doublePageSpreadOffset && currentPage.value === 2) {
       goToPage(1)
@@ -1346,7 +1431,7 @@ function onStageClick(e: MouseEvent) {
     if (isLeft) nextStep()
     else prevStep()
   } else {
-    if (settings.value.direction === 'rtl') {
+    if (readerDirection.value === 'rtl') {
       if (isLeft) nextStep()
       else prevStep()
     } else {
@@ -1385,7 +1470,7 @@ function onStageWheel(e: WheelEvent) {
     return
   }
 
-  if (settings.value.mode === 'webtoon' || !settings.value.wheelFlip) return
+  if (readerMode.value === 'webtoon' || !settings.value.wheelFlip) return
   if (Math.abs(e.deltaY) < 15) return
 
   const stage = pagedStageRef.value
@@ -1413,16 +1498,16 @@ function onTouchStart(e: TouchEvent) {
 }
 
 function onTouchEnd(e: TouchEvent) {
-  if (!settings.value.swipeFlip || settings.value.mode === 'webtoon' || e.changedTouches.length !== 1) return
+  if (!settings.value.swipeFlip || readerMode.value === 'webtoon' || e.changedTouches.length !== 1) return
   const dx = e.changedTouches[0]!.clientX - touchStartX
   const dy = e.changedTouches[0]!.clientY - touchStartY
   if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.2) return
 
   if (dx < 0) {
-    if (settings.value.direction === 'rtl') prevStep()
+    if (readerDirection.value === 'rtl') prevStep()
     else nextStep()
   } else {
-    if (settings.value.direction === 'rtl') nextStep()
+    if (readerDirection.value === 'rtl') nextStep()
     else prevStep()
   }
 }
@@ -1432,30 +1517,30 @@ function onKeyDown(e: KeyboardEvent) {
 
   switch (e.key) {
     case 'ArrowRight':
-      if (settings.value.mode !== 'webtoon') {
+      if (readerMode.value !== 'webtoon') {
         e.preventDefault()
-        if (settings.value.direction === 'rtl') prevStep()
+        if (readerDirection.value === 'rtl') prevStep()
         else nextStep()
       }
       break
     case 'ArrowLeft':
-      if (settings.value.mode !== 'webtoon') {
+      if (readerMode.value !== 'webtoon') {
         e.preventDefault()
-        if (settings.value.direction === 'rtl') nextStep()
+        if (readerDirection.value === 'rtl') nextStep()
         else prevStep()
       }
       break
     case ' ':
     case 'PageDown':
     case 'ArrowDown':
-      if (settings.value.mode !== 'webtoon') {
+      if (readerMode.value !== 'webtoon') {
         e.preventDefault()
         nextStep()
       }
       break
     case 'PageUp':
     case 'ArrowUp':
-      if (settings.value.mode !== 'webtoon') {
+      if (readerMode.value !== 'webtoon') {
         e.preventDefault()
         prevStep()
       }
@@ -1591,7 +1676,7 @@ watch(
 // Track page visibility in webtoon scroll mode
 let observer: IntersectionObserver | null = null
 watch(
-  [() => settings.value.mode, webtoonScrollerRef, pages],
+  [readerMode, webtoonScrollerRef, pages],
   async ([mode, container]) => {
     observer?.disconnect()
     observer = null
@@ -1621,48 +1706,34 @@ watch(
   },
 )
 
-function applyReadingModeFromMeta(library: LibraryDto | undefined, readingDirection?: string) {
+function applyResolvedReadingMode(
+  seriesId: string,
+  library: LibraryDto | undefined,
+  readingDirection?: string,
+) {
   const libMode =
     library && 'readingMode' in library && typeof library.readingMode === 'string'
       ? library.readingMode
       : undefined
-  if (libMode && libMode !== 'FOLLOW_GLOBAL') {
-    switch (libMode) {
-      case 'WEBTOON':
-        settings.value.mode = 'webtoon'
-        return
-      case 'LTR':
-        settings.value.mode = 'single'
-        settings.value.direction = 'ltr'
-        return
-      case 'RTL':
-        settings.value.mode = 'single'
-        settings.value.direction = 'rtl'
-        return
-      case 'DOUBLE_LTR':
-        settings.value.mode = 'double'
-        settings.value.direction = 'ltr'
-        return
-      case 'DOUBLE_RTL':
-        settings.value.mode = 'double'
-        settings.value.direction = 'rtl'
-        return
-    }
-  }
+  currentLibraryReadingMode.value = libMode
+  currentSeriesReadingDirection.value = readingDirection
 
-  if (readingDirection === 'RIGHT_TO_LEFT') {
-    if (settings.value.mode === 'webtoon') settings.value.mode = 'single'
-    settings.value.direction = 'rtl'
-  } else if (readingDirection === 'LEFT_TO_RIGHT') {
-    if (settings.value.mode === 'webtoon') settings.value.mode = 'single'
-    settings.value.direction = 'ltr'
-  } else if (readingDirection === 'WEBTOON') {
-    settings.value.mode = 'webtoon'
-  }
+  const resolved = resolveReadingMode({
+    seriesOverride: seriesReadingOverrides.value[seriesId],
+    libraryReadingMode: libMode,
+    seriesReadingDirection: readingDirection,
+    globalFallback: {
+      mode: settings.value.mode,
+      direction: settings.value.direction,
+    },
+  })
+
+  activeMode.value = resolved.mode
+  activeDirection.value = resolved.direction
+  activeModeSource.value = resolved.source
 }
 
 let loadSeq = 0
-let lastAppliedSeriesId = ''
 
 async function loadBook(id: string) {
   const seq = ++loadSeq
@@ -1698,17 +1769,17 @@ async function loadBook(id: string) {
     currentPage.value = Math.max(1, Math.min(pages.value.length, savedPage))
     emit('pageChange', currentPage.value, pages.value.length)
 
-    // Resolve library/series default reading mode once when entering a series
-    if (settings.value.followLibraryMode && b.seriesId !== lastAppliedSeriesId) {
-      lastAppliedSeriesId = b.seriesId
-      void Promise.all([
-        komgaGetLibraryById({ path: { libraryId: b.libraryId } }).catch(() => undefined),
-        komgaGetSeriesById({ path: { seriesId: b.seriesId } }).catch(() => undefined),
-      ]).then(([libRes, seriesRes]) => {
-        if (seq !== loadSeq) return
-        applyReadingModeFromMeta(libRes, seriesRes?.metadata.readingDirection)
-      })
-    }
+    // Always resolve reading mode with strict priority:
+    // 1. Per-series reader override (highest)
+    // 2. Library default reading mode
+    // 3. Series metadata readingDirection
+    // 4. Global fallback
+    const [libRes, seriesRes] = await Promise.all([
+      komgaGetLibraryById({ path: { libraryId: b.libraryId } }).catch(() => undefined),
+      komgaGetSeriesById({ path: { seriesId: b.seriesId } }).catch(() => undefined),
+    ])
+    if (seq !== loadSeq) return
+    applyResolvedReadingMode(b.seriesId, libRes, seriesRes?.metadata.readingDirection)
 
     if (props.readListId) {
       void komgaGetBookSiblingPreviousInReadList({
