@@ -97,14 +97,14 @@
             </v-btn>
 
             <v-btn
-              v-if="!embedded"
+              v-if="!embedded && !isPopup"
               prepend-icon="i-mdi:picture-in-picture-bottom-right-outline"
               size="x-small"
               variant="tonal"
-              title="切换为可自由调整大小并记住尺寸的浮动窗口"
+              title="切换为页内可调整大小浮窗"
               @click="emit('switchToModal', currentPage)"
             >
-              浮动窗口
+              浮窗
             </v-btn>
 
             <v-btn
@@ -230,6 +230,7 @@
       class="komga-reader-webtoon"
       :style="webtoonContainerStyle"
       @click="onWebtoonClick"
+      @contextmenu.prevent="showToolbars = !showToolbars"
       @scroll.passive="onWebtoonScroll"
       @wheel="onStageWheel"
     >
@@ -290,6 +291,7 @@
       ref="pagedStageRef"
       class="komga-reader-stage"
       @click="onStageClick"
+      @contextmenu.prevent="showToolbars = !showToolbars"
       @dblclick="onStageDblClick"
       @wheel="onStageWheel"
       @touchstart.passive="onTouchStart"
@@ -482,16 +484,25 @@
             class="w-100 mb-3"
           >
             <v-btn
-              value="modal"
+              value="popup"
+              size="small"
               class="flex-1-1"
             >
-              浮动独立弹窗（默认）
+              独立弹窗
+            </v-btn>
+            <v-btn
+              value="modal"
+              size="small"
+              class="flex-1-1"
+            >
+              页内浮窗
             </v-btn>
             <v-btn
               value="page"
+              size="small"
               class="flex-1-1"
             >
-              无框整页打开
+              当前整页
             </v-btn>
           </v-btn-toggle>
 
@@ -982,12 +993,14 @@ const props = withDefaults(
     incognito?: boolean
     readListId?: string
     embedded?: boolean
+    isPopup?: boolean
     initialPage?: number
   }>(),
   {
     incognito: false,
     readListId: undefined,
     embedded: false,
+    isPopup: false,
     initialPage: undefined,
   },
 )
@@ -998,6 +1011,7 @@ const emit = defineEmits<{
   switchToModal: [page: number]
   bookLoaded: [book: BookDto]
   pageChange: [page: number, total: number]
+  toolbarsChange: [visible: boolean]
 }>()
 
 const router = useRouter()
@@ -1042,12 +1056,20 @@ const prevBook = ref<BookDto | null>(null)
 const nextBook = ref<BookDto | null>(null)
 
 const currentPage = ref(1)
-const showToolbars = ref(true)
+const showToolbars = ref(false)
 const showExplorer = ref(false)
 const showSettings = ref(false)
 const showHelp = ref(false)
 const isFullscreen = ref(false)
 const slideDirection = ref<'forward' | 'backward'>('forward')
+
+watch(
+  showToolbars,
+  (visible) => {
+    emit('toolbarsChange', visible)
+  },
+  { immediate: true },
+)
 
 const isLightBackground = computed(
   () => settings.value.background === '#ffffff' || settings.value.background === '#f4ecd8',
@@ -1385,6 +1407,7 @@ function onKeyDown(e: KeyboardEvent) {
       if (showHelp.value) showHelp.value = false
       else if (showExplorer.value) showExplorer.value = false
       else if (showSettings.value) showSettings.value = false
+      else if (showToolbars.value) showToolbars.value = false
       else handleClose()
       break
   }
@@ -1406,7 +1429,15 @@ function openSiblingBook(id: string) {
   if (props.embedded) {
     emit('changeBook', id)
   } else {
-    void router.push(bookReaderRoute(id, props.incognito, props.readListId))
+    const target = bookReaderRoute(id, props.incognito, props.readListId)
+    if (props.isPopup && typeof target === 'object' && target !== null) {
+      void router.push({
+        ...target,
+        query: { ...(target.query as Record<string, string>), popup: '1' },
+      })
+    } else {
+      void router.push(target)
+    }
   }
 }
 

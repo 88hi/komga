@@ -6,10 +6,14 @@ export function bookReaderUrl(
   _epub: boolean,
   incognito: boolean = false,
   readListId?: string,
+  popup: boolean = false,
+  page?: number,
 ): string | undefined {
   if (bookId) {
     let url = `${ApiBaseUrl.noSlash}/reader/${bookId}?incognito=${incognito}`
-    if (readListId) url += `&context=READLIST&contextId=${readListId}`
+    if (popup) url += '&popup=1'
+    if (page && page > 1) url += `&page=${Math.floor(page)}`
+    if (readListId) url += `&context=READLIST&contextId=${encodeURIComponent(readListId)}`
     return url
   }
   return undefined

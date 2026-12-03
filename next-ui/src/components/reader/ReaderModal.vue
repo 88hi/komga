@@ -15,11 +15,19 @@
       role="dialog"
       aria-modal="true"
     >
-        <!-- Window Draggable Header Bar -->
+        <!-- Invisible Top Hover Zone to reveal window drag bar without blocking reading -->
         <div
+          class="komga-window-top-hover"
+          @mouseenter="hoverTopBar = true"
+        />
+
+        <!-- Window Draggable Header Bar (hidden while reading unless hovered or toolbars toggled) -->
+        <div
+          v-if="showWindowBar"
           class="komga-reader-window-titlebar"
           @pointerdown="startMove"
           @dblclick="toggleMaximize"
+          @mouseleave="hoverTopBar = false"
         >
           <div class="d-flex align-center ga-2 min-w-0 flex-1-1">
             <v-icon
@@ -52,6 +60,15 @@
             @pointerdown.stop
           >
             <v-btn
+              prepend-icon="i-mdi:open-in-new"
+              size="x-small"
+              variant="tonal"
+              title="弹出到浏览器外独立窗口"
+              @click="openExternalPopup"
+            >
+              独立弹窗
+            </v-btn>
+            <v-btn
               prepend-icon="i-mdi:fit-to-screen-outline"
               size="x-small"
               variant="text"
@@ -75,13 +92,6 @@
               @click="toggleWindowFullscreen"
             />
             <v-btn
-              icon="i-mdi:open-in-new"
-              size="x-small"
-              variant="text"
-              title="无框独立整页打开"
-              @click="openStandaloneRoute"
-            />
-            <v-btn
               icon="i-mdi:close"
               size="x-small"
               variant="text"
@@ -92,7 +102,10 @@
         </div>
 
         <!-- Embedded Reader Body -->
-        <div class="komga-reader-window-body">
+        <div
+          class="komga-reader-window-body"
+          :class="{ 'komga-reader-window-body--with-chrome': showWindowBar }"
+        >
           <ComicReader
             :book-id="readerStore.bookId"
             :incognito="readerStore.incognito"
@@ -103,6 +116,7 @@
             @change-book="onChangeBook"
             @book-loaded="onBookLoaded"
             @page-change="onPageChange"
+            @toolbars-change="onToolbarsChange"
           />
         </div>
 
@@ -163,8 +177,7 @@
 <script lang="ts" setup>
 import { useStorage } from '@vueuse/core'
 import ComicReader from '@/components/reader/ComicReader.vue'
-import { useReaderStore } from '@/stores/reader'
-import { bookReaderRoute } from '@/api/links'
+import { openStandalonePopupWindow, useReaderStore } from '@/stores/reader'
 import type { BookDto } from '@/generated/openapi'
 
 interface WindowBoundsState {
@@ -182,7 +195,6 @@ const MIN_HEIGHT = 360
 const VIEWPORT_MARGIN = 12
 
 const readerStore = useReaderStore()
-const router = useRouter()
 
 const windowRef = ref<HTMLElement | null>(null)
 const loadedBook = ref<BookDto | null>(null)
@@ -190,6 +202,12 @@ const pageCurrent = ref(1)
 const pageTotal = ref(0)
 const isFullscreen = ref(false)
 const isInteracting = ref(false)
+const hoverTopBar = ref(false)
+const readerToolbarsOpen = ref(false)
+
+const showWindowBar = computed(
+  () => readerToolbarsOpen.value || isInteracting.value || hoverTopBar.value,
+)
 
 const viewport = reactive({
   width: typeof window !== 'undefined' ? window.innerWidth : 1280,
@@ -291,6 +309,10 @@ function onPageChange(p: number, total: number) {
   pageTotal.value = total
 }
 
+function onToolbarsChange(visible: boolean) {
+  readerToolbarsOpen.value = visible
+}
+
 function toggleMaximize() {
   winBounds.value.maximized = !winBounds.value.maximized
 }
@@ -307,22 +329,14 @@ function onFullscreenChange() {
   isFullscreen.value = Boolean(document.fullscreenElement)
 }
 
-function openStandaloneRoute() {
-  const id = readerStore.bookId
-  const incognito = readerStore.incognito
-  const rl = readerStore.readListId
-  const page = pageCurrent.value > 1 ? String(pageCurrent.value) : undefined
-  closeModal()
-  if (id) {
-    const target = bookReaderRoute(id, incognito, rl)
-    if (page && typeof target === 'object' && target !== null) {
-      void router.push({
-        ...target,
-        query: { ...(target.query as Record<string, string>), page },
-      })
-    } else {
-      void router.push(target)
-    }
+function openExternalPopup() {
+  const popup = openStandalonePopupWindow(readerStore.bookId, {
+    incognito: readerStore.incognito,
+    readListId: readerStore.readListId,
+    initialPage: pageCurrent.value > 1 ? pageCurrent.value : undefined,
+  })
+  if (popup) {
+    closeModal()
   }
 }
 
@@ -504,18 +518,32 @@ onUnmounted(() => {
   border: none;
 }
 
+.komga-window-top-hover {
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 12px;
+  z-index: 35;
+}
+
 .komga-reader-window-titlebar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 36;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 40px;
+  height: 36px;
   padding: 0 10px;
-  background: #1c1c24;
+  background: rgba(24, 24, 32, 0.92);
   color: #f3f4f6;
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(8px);
   cursor: move;
-  flex-shrink: 0;
   user-select: none;
   touch-action: none;
 }
@@ -528,6 +556,10 @@ onUnmounted(() => {
   min-height: 0;
   height: 100%;
   overflow: hidden;
+}
+
+.komga-reader-window-body--with-chrome {
+  padding-top: 36px;
 }
 
 .komga-resize {
