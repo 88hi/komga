@@ -98,12 +98,14 @@
 
             <v-btn
               v-if="!embedded"
-              icon="i-mdi:picture-in-picture-bottom-right-outline"
-              size="small"
-              variant="text"
-              title="切换为可调整大小的小窗阅读"
+              prepend-icon="i-mdi:picture-in-picture-bottom-right-outline"
+              size="x-small"
+              variant="tonal"
+              title="切换为可自由调整大小并记住尺寸的浮动窗口"
               @click="emit('switchToModal', currentPage)"
-            />
+            >
+              浮动窗口
+            </v-btn>
 
             <v-btn
               v-if="!embedded"
@@ -480,16 +482,16 @@
             class="w-100 mb-3"
           >
             <v-btn
-              value="page"
-              class="flex-1-1"
-            >
-              独立整页（默认）
-            </v-btn>
-            <v-btn
               value="modal"
               class="flex-1-1"
             >
-              浮动小窗（可调大小）
+              浮动独立弹窗（默认）
+            </v-btn>
+            <v-btn
+              value="page"
+              class="flex-1-1"
+            >
+              无框整页打开
             </v-btn>
           </v-btn-toggle>
 
@@ -1673,6 +1675,10 @@ onUnmounted(() => {
 .komga-reader--embedded {
   position: relative;
   inset: auto;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
   width: 100%;
   height: 100%;
 }

@@ -52,12 +52,14 @@
             @pointerdown.stop
           >
             <v-btn
-              icon="i-mdi:fit-to-screen-outline"
+              prepend-icon="i-mdi:fit-to-screen-outline"
               size="x-small"
               variant="text"
               title="重置默认窗口大小"
               @click="resetWindowSize"
-            />
+            >
+              重置大小
+            </v-btn>
             <v-btn
               :icon="winBounds.maximized ? 'i-mdi:window-restore' : 'i-mdi:window-maximize'"
               size="x-small"
@@ -76,7 +78,7 @@
               icon="i-mdi:open-in-new"
               size="x-small"
               variant="text"
-              title="在独立整页中打开"
+              title="无框独立整页打开"
               @click="openStandaloneRoute"
             />
             <v-btn
@@ -202,8 +204,8 @@ function updateViewport() {
 function getDefaultBounds() {
   const vw = viewport.width
   const vh = viewport.height
-  const w = Math.min(1140, Math.max(Math.min(MIN_WIDTH, vw - 16), Math.round(vw * 0.88)))
-  const h = Math.min(840, Math.max(Math.min(MIN_HEIGHT, vh - 16), Math.round(vh * 0.88)))
+  const w = Math.max(Math.min(MIN_WIDTH, vw - 16), Math.round(vw * 0.92))
+  const h = Math.max(Math.min(MIN_HEIGHT, vh - 16), Math.round(vh * 0.9))
   return {
     width: w,
     height: h,
@@ -212,11 +214,11 @@ function getDefaultBounds() {
   }
 }
 
-const winBounds = useStorage<WindowBoundsState>('komga-next-reader-window-v1', {
+const winBounds = useStorage<WindowBoundsState>('komga-next-reader-window-v2', {
   x: null,
   y: null,
-  width: 1120,
-  height: 820,
+  width: 0,
+  height: 0,
   maximized: false,
 })
 
@@ -225,9 +227,10 @@ const clampedBounds = computed(() => {
   const vh = viewport.height
   const minW = Math.min(MIN_WIDTH, vw - 8)
   const minH = Math.min(MIN_HEIGHT, vh - 8)
+  const def = getDefaultBounds()
 
-  const width = Math.max(minW, Math.min(vw, winBounds.value.width || getDefaultBounds().width))
-  const height = Math.max(minH, Math.min(vh, winBounds.value.height || getDefaultBounds().height))
+  const width = Math.max(minW, Math.min(vw, winBounds.value.width || def.width))
+  const height = Math.max(minH, Math.min(vh, winBounds.value.height || def.height))
 
   const rawX = winBounds.value.x ?? Math.round((vw - width) / 2)
   const rawY = winBounds.value.y ?? Math.round((vh - height) / 2)
@@ -482,8 +485,8 @@ onUnmounted(() => {
   border-radius: 10px;
   overflow: hidden;
   background: #0d0d10;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 22px 64px rgba(0, 0, 0, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 24px 72px rgba(0, 0, 0, 0.78);
   transition:
     width 0.12s ease,
     height 0.12s ease,
@@ -506,11 +509,11 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 38px;
-  padding: 0 8px 0 10px;
-  background: #18181f;
+  height: 40px;
+  padding: 0 10px;
+  background: #1c1c24;
   color: #f3f4f6;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   cursor: move;
   flex-shrink: 0;
   user-select: none;
@@ -535,75 +538,76 @@ onUnmounted(() => {
 
 .komga-resize--n {
   top: 0;
-  left: 12px;
-  right: 12px;
-  height: 6px;
+  left: 14px;
+  right: 14px;
+  height: 8px;
   cursor: ns-resize;
 }
 
 .komga-resize--s {
   bottom: 0;
-  left: 12px;
-  right: 12px;
-  height: 6px;
+  left: 14px;
+  right: 14px;
+  height: 8px;
   cursor: ns-resize;
 }
 
 .komga-resize--e {
-  top: 12px;
-  bottom: 12px;
+  top: 14px;
+  bottom: 14px;
   right: 0;
-  width: 6px;
+  width: 8px;
   cursor: ew-resize;
 }
 
 .komga-resize--w {
-  top: 12px;
-  bottom: 12px;
+  top: 14px;
+  bottom: 14px;
   left: 0;
-  width: 6px;
+  width: 8px;
   cursor: ew-resize;
 }
 
 .komga-resize--nw {
   top: 0;
   left: 0;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   cursor: nwse-resize;
 }
 
 .komga-resize--ne {
   top: 0;
   right: 0;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   cursor: nesw-resize;
 }
 
 .komga-resize--sw {
   bottom: 0;
   left: 0;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   cursor: nesw-resize;
 }
 
 .komga-resize--se {
   bottom: 0;
   right: 0;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   cursor: nwse-resize;
   display: flex;
   align-items: flex-end;
   justify-content: flex-end;
-  padding: 2px;
-  color: rgba(255, 255, 255, 0.55);
+  padding: 3px;
+  color: rgba(255, 255, 255, 0.72);
+  background: linear-gradient(135deg, transparent 50%, rgba(255, 255, 255, 0.14) 50%);
 }
 
 .komga-resize--se:hover {
-  color: rgba(255, 255, 255, 0.95);
+  color: #fff;
 }
 
 .komga-resize-grip-icon {

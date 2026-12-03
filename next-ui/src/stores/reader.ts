@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import type { Router } from 'vue-router'
 import { bookReaderRoute } from '@/api/links'
 
-export type ReaderOpenBehavior = 'page' | 'modal'
+export type ReaderOpenBehavior = 'modal' | 'page'
 
 export interface OpenReaderOptions {
   incognito?: boolean
@@ -13,8 +13,8 @@ export interface OpenReaderOptions {
 
 export const useReaderStore = defineStore('reader', () => {
   const defaultOpenMode = useStorage<ReaderOpenBehavior>(
-    'komga-next-reader-open-mode',
-    'page',
+    'komga-next-reader-open-mode-v2',
+    'modal',
   )
 
   const isOpen = ref(false)
@@ -34,11 +34,11 @@ export const useReaderStore = defineStore('reader', () => {
 
   function launchBook(id: string, router: Router, options: OpenReaderOptions = {}) {
     if (!id) return
-    if (defaultOpenMode.value === 'modal') {
-      openBook(id, options)
+    if (defaultOpenMode.value === 'page') {
+      void router.push(bookReaderRoute(id, Boolean(options.incognito), options.readListId))
       return
     }
-    void router.push(bookReaderRoute(id, Boolean(options.incognito), options.readListId))
+    openBook(id, options)
   }
 
   function close() {
