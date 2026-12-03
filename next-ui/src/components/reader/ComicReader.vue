@@ -183,12 +183,52 @@
       </div>
     </v-slide-y-transition>
 
-    <!-- Corner page indicator when toolbars are hidden -->
+    <!-- Compact bottom-right HUD when toolbars are hidden (no top bar blocking reading) -->
     <div
       v-if="settings.showPageIndicator && !showToolbars && pages.length > 0 && !isLoading"
       class="komga-reader-page-pill"
+      @click.stop
     >
-      {{ currentPage }} / {{ pages.length }}
+      <button
+        type="button"
+        class="komga-hud-btn"
+        title="打开页面缩略图"
+        @click="
+          () => {
+            showExplorer = !showExplorer
+            if (showExplorer) showSettings = false
+          }
+        "
+      >
+        {{ currentPage }} / {{ pages.length }}
+      </button>
+      <span class="komga-hud-sep" />
+      <button
+        type="button"
+        class="komga-hud-btn"
+        title="展开顶部模式切换与进度栏 (快捷键 M / 右键)"
+        @click="showToolbars = true"
+      >
+        {{ quickModeLabel }}
+      </button>
+      <span class="komga-hud-sep" />
+      <button
+        type="button"
+        class="komga-hud-btn"
+        title="阅读器全面设置"
+        @click="
+          () => {
+            showSettings = !showSettings
+            if (showSettings) showExplorer = false
+          }
+        "
+      >
+        <v-icon
+          icon="i-mdi:cog"
+          size="14"
+        />
+        设置
+      </button>
     </div>
 
     <!-- Loading / Error States -->
@@ -1081,6 +1121,19 @@ const quickModeValue = computed(() => {
   return settings.value.direction === 'rtl' ? 'rtl' : 'ltr'
 })
 
+const quickModeLabel = computed(() => {
+  switch (quickModeValue.value) {
+    case 'webtoon':
+      return '条漫'
+    case 'rtl':
+      return '右→左'
+    case 'double':
+      return '双页'
+    default:
+      return '左→右'
+  }
+})
+
 function applyQuickMode(val: string) {
   if (val === 'webtoon') {
     settings.value.mode = 'webtoon'
@@ -1758,16 +1811,43 @@ onUnmounted(() => {
 
 .komga-reader-page-pill {
   position: absolute;
-  right: 12px;
-  bottom: 12px;
+  right: 14px;
+  bottom: 14px;
   z-index: 15;
-  padding: 3px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(15, 15, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(18, 18, 24, 0.76);
   color: #fff;
   font-size: 12px;
-  pointer-events: none;
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.komga-hud-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  padding: 2px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.komga-hud-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.komga-hud-sep {
+  width: 1px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .komga-reader-stage {
