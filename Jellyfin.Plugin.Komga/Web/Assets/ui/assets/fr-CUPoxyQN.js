@@ -1,0 +1,1 @@
+export{t as default}from"./fr-C0rui7fw.js";

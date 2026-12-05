@@ -1,0 +1,1 @@
+var e=1e3,t=60*e,n=60*t,r={INSTANT:0,DYNAMIC:30*e,DEFAULT:5*t,LONG:n,STATIC:1/0};export{r as n,t};

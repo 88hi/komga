@@ -1,0 +1,1 @@
+var e=window.location.origin+(window.resourceBaseUrl||`/`),t=e.endsWith(`/`)?e:`${e}/`,n={slash:t,noSlash:t.endsWith(`/`)?t.slice(0,-1):t};export{n as t};

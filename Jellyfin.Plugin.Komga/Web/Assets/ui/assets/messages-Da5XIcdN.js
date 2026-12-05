@@ -1,0 +1,1 @@
+import{xn as e}from"./openapi-CLfNw0Qz.js";import{P as t,c as n,k as r,p as i}from"./dist-BXYF5pY6.js";import{xt as a}from"./runtime-core.esm-bundler-CN8kv2pe.js";var o=i({defaultMessage:r()});function s(e){return n(o,e)}var c=i({action:i({to:t([i({}),r()])})});function l(e){return n(c,e)}var u=e(`messages`,()=>({messages:a([])}));export{l as n,u as r,s as t};

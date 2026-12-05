@@ -1,0 +1,1 @@
+import{cn as e,fn as t,hn as n,mn as r,nn as i,sn as a,wt as o}from"./openapi-CLfNw0Qz.js";import{n as s}from"./time-Ao3MILwh.js";var c={root:[`settings`]},l=e(()=>r({key:()=>c.root,query:()=>o(),staleTime:s.LONG,gcTime:!1})),u=a(()=>{let e=n();return t({mutation:e=>i({body:e}),onSuccess:()=>{e.invalidateQueries({key:c.root})}})});export{u as n,l as t};

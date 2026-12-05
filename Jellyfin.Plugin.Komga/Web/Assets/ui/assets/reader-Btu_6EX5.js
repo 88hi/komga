@@ -1,0 +1,1 @@
+import{B as e,G as t,d as n}from"./runtime-core.esm-bundler-CN8kv2pe.js";import{t as r}from"./route-block-ChiJXsfH.js";import{t as i}from"./_plugin-vue_export-helper-BDNMzG2s.js";var a={};function o(r,i){let a=t(`RouterView`);return e(),n(a)}typeof r==`function`&&r(a);var s=i(a,[[`render`,o]]);export{s as default};

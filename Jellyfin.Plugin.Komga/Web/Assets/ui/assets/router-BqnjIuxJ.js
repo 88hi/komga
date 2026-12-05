@@ -1,0 +1,1 @@
+function e(e,...t){if(e)return{...e,query:Object.assign({},e.query,...t)}}export{e as t};

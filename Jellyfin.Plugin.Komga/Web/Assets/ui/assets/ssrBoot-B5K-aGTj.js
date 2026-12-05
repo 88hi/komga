@@ -1,0 +1,1 @@
+import{Et as e,I as t,bt as n,wt as r}from"./runtime-core.esm-bundler-CN8kv2pe.js";function i(){let i=r(!1);return t(()=>{window.requestAnimationFrame(()=>{i.value=!0})}),{ssrBootStyles:e(()=>i.value?void 0:{transition:`none !important`}),isBooted:n(i)}}export{i as t};

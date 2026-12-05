@@ -1,0 +1,1 @@
+import{Z as e,v as t}from"./defineComponent-C5OM42nB.js";function n(n,r,i){return Object.keys(n).filter(t=>e(t)&&t.endsWith(r)).reduce((e,a)=>(e[a.slice(0,-r.length)]=e=>t(n[a],e,i(e)),e),{})}export{n as t};

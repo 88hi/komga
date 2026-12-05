@@ -1,0 +1,1 @@
+var e=window.buildUrl(`assets/logo-DT2R4lJh.svg`);export{e as t};

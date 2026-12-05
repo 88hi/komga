@@ -1,0 +1,1 @@
+import{xn as e}from"./openapi-CLfNw0Qz.js";import{xt as t}from"./runtime-core.esm-bundler-CN8kv2pe.js";var n=e(`task-queue`,()=>({count:t(0),countByType:t({})}));export{n as t};
