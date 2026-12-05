@@ -63,6 +63,9 @@ public class KomgaDb
     };
 
     private readonly string _connectionString;
+    private readonly object _cacheLock = new();
+    private List<KomgaSeriesRow>? _allSeriesCache;
+    private List<KomgaBookRow>? _allBooksCache;
     public string ThumbnailsDirectory { get; }
 
     public KomgaDb(string dataDirectory)
@@ -82,12 +85,37 @@ public class KomgaDb
         InitializeSchema();
     }
 
+    private void InvalidateSeriesCache()
+    {
+        lock (_cacheLock)
+        {
+            _allSeriesCache = null;
+        }
+    }
+
+    private void InvalidateBooksCache()
+    {
+        lock (_cacheLock)
+        {
+            _allBooksCache = null;
+        }
+    }
+
+    private void InvalidateAllCaches()
+    {
+        lock (_cacheLock)
+        {
+            _allSeriesCache = null;
+            _allBooksCache = null;
+        }
+    }
+
     public SqliteConnection OpenConnection()
     {
         var conn = new SqliteConnection(_connectionString);
         conn.Open();
         using var pragma = conn.CreateCommand();
-        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;";
+        pragma.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;";
         pragma.ExecuteNonQuery();
         return conn;
     }
@@ -101,6 +129,11 @@ public class KomgaDb
     private void InitializeSchema()
     {
         using var conn = OpenConnection();
+        using (var wal = conn.CreateCommand())
+        {
+            wal.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;";
+            wal.ExecuteNonQuery();
+        }
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             CREATE TABLE IF NOT EXISTS libraries (
@@ -540,6 +573,11 @@ public class KomgaDb
             }
         }
 
+        if (affected > 0)
+        {
+            InvalidateAllCaches();
+        }
+
         return affected > 0;
     }
 
@@ -633,25 +671,35 @@ public class KomgaDb
 
     public List<KomgaSeriesRow> GetAllSeriesRows(IEnumerable<string>? allowedLibraryIds = null)
     {
-        var list = new List<KomgaSeriesRow>();
-        var allowedSet = allowedLibraryIds?.ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        using var conn = OpenConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT id, library_id, name, url, oneshot, deleted, created, last_modified, file_last_modified, metadata_json
-            FROM series
-            """;
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
+        List<KomgaSeriesRow> snapshot;
+        lock (_cacheLock)
         {
-            var row = ReadSeriesRow(reader);
-            if (allowedSet is null || allowedSet.Contains(row.LibraryId))
+            if (_allSeriesCache is null)
             {
-                list.Add(row);
+                var loaded = new List<KomgaSeriesRow>();
+                using var conn = OpenConnection();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    SELECT id, library_id, name, url, oneshot, deleted, created, last_modified, file_last_modified, metadata_json
+                    FROM series
+                    """;
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    loaded.Add(ReadSeriesRow(reader));
+                }
+                _allSeriesCache = loaded;
             }
+            snapshot = _allSeriesCache;
         }
-        return list;
+
+        if (allowedLibraryIds is null)
+        {
+            return new List<KomgaSeriesRow>(snapshot);
+        }
+
+        var allowedSet = allowedLibraryIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return snapshot.Where(row => allowedSet.Contains(row.LibraryId)).ToList();
     }
 
     public void UpsertSeries(KomgaSeriesRow row)
@@ -681,6 +729,7 @@ public class KomgaDb
         cmd.Parameters.AddWithValue("$file_last_modified", ToIso(row.FileLastModified));
         cmd.Parameters.AddWithValue("$metadata_json", JsonSerializer.Serialize(row.Metadata, JsonOptions));
         cmd.ExecuteNonQuery();
+        InvalidateSeriesCache();
     }
 
     public void DeleteMissingSeriesForLibrary(string libraryId, HashSet<string> activeSeriesIds)
@@ -695,6 +744,7 @@ public class KomgaDb
             while (r.Read()) existing.Add(r.GetString(0));
         }
 
+        var deletedAny = false;
         foreach (var id in existing.Where(x => !activeSeriesIds.Contains(x)))
         {
             DeleteThumbnailsForOwner("SERIES", id);
@@ -702,7 +752,9 @@ public class KomgaDb
             del.CommandText = "DELETE FROM series WHERE id = $id";
             del.Parameters.AddWithValue("$id", id);
             del.ExecuteNonQuery();
+            deletedAny = true;
         }
+        if (deletedAny) InvalidateAllCaches();
     }
 
     // ─── Books ──────────────────────────────────────────────────────────────
@@ -722,25 +774,35 @@ public class KomgaDb
 
     public List<KomgaBookRow> GetAllBookRows(IEnumerable<string>? allowedLibraryIds = null)
     {
-        var list = new List<KomgaBookRow>();
-        var allowedSet = allowedLibraryIds?.ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        using var conn = OpenConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT id, series_id, library_id, name, url, number, oneshot, deleted, size_bytes, file_hash, created, last_modified, file_last_modified, media_json, pages_json, metadata_json
-            FROM books
-            """;
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
+        List<KomgaBookRow> snapshot;
+        lock (_cacheLock)
         {
-            var row = ReadBookRow(reader);
-            if (allowedSet is null || allowedSet.Contains(row.LibraryId))
+            if (_allBooksCache is null)
             {
-                list.Add(row);
+                var loaded = new List<KomgaBookRow>();
+                using var conn = OpenConnection();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    SELECT id, series_id, library_id, name, url, number, oneshot, deleted, size_bytes, file_hash, created, last_modified, file_last_modified, media_json, pages_json, metadata_json
+                    FROM books
+                    """;
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    loaded.Add(ReadBookRow(reader));
+                }
+                _allBooksCache = loaded;
             }
+            snapshot = _allBooksCache;
         }
-        return list;
+
+        if (allowedLibraryIds is null)
+        {
+            return new List<KomgaBookRow>(snapshot);
+        }
+
+        var allowedSet = allowedLibraryIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return snapshot.Where(row => allowedSet.Contains(row.LibraryId)).ToList();
     }
 
     public List<KomgaBookRow> GetBooksBySeries(string seriesId)
@@ -797,6 +859,7 @@ public class KomgaDb
         cmd.Parameters.AddWithValue("$pages_json", JsonSerializer.Serialize(row.Pages, JsonOptions));
         cmd.Parameters.AddWithValue("$metadata_json", JsonSerializer.Serialize(row.Metadata, JsonOptions));
         cmd.ExecuteNonQuery();
+        InvalidateBooksCache();
     }
 
     public void DeleteMissingBooksForLibrary(string libraryId, HashSet<string> activeBookIds)
@@ -811,6 +874,7 @@ public class KomgaDb
             while (r.Read()) existing.Add(r.GetString(0));
         }
 
+        var deletedAny = false;
         foreach (var id in existing.Where(x => !activeBookIds.Contains(x)))
         {
             DeleteThumbnailsForOwner("BOOK", id);
@@ -818,7 +882,9 @@ public class KomgaDb
             del.CommandText = "DELETE FROM books WHERE id = $id";
             del.Parameters.AddWithValue("$id", id);
             del.ExecuteNonQuery();
+            deletedAny = true;
         }
+        if (deletedAny) InvalidateBooksCache();
     }
 
     // ─── Read Progress ──────────────────────────────────────────────────────

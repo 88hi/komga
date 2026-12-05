@@ -1492,7 +1492,7 @@ function tryWebtoonAutoNextBook(el: HTMLElement | null) {
 
   const reachedBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 24
   const nearLastPage = currentPage.value >= Math.max(1, pages.value.length - 1)
-  if (reachedBottom && nearLastPage) {
+  if (reachedBottom && (nearLastPage || el.scrollTop > 120)) {
     webtoonAutoSwitching = true
     openSiblingBook(nextBook.value.id, 'first')
   }
@@ -1828,7 +1828,10 @@ watch(
 
     await nextTick()
     const initialEl = container.querySelector(`[data-page-number="${currentPage.value}"]`)
-    initialEl?.scrollIntoView({ behavior: 'auto' })
+    initialEl?.scrollIntoView({
+      behavior: 'auto',
+      block: currentPage.value >= pages.value.length ? 'end' : 'start',
+    })
 
     observer = new IntersectionObserver(
       (entries) => {
@@ -1843,7 +1846,7 @@ watch(
           }
         }
       },
-      { root: container, threshold: 0.4 },
+      { root: container, threshold: 0.05 },
     )
 
     container.querySelectorAll('[data-page-number]').forEach((el) => observer?.observe(el))

@@ -24,6 +24,7 @@ import { globalErrorHandler } from '@/colada/error-handling'
 import { useClaimGuard } from '@/router/claim-guard'
 import { useLibraryViewRedirectGuard } from '@/router/library-view-redirect-guard'
 import { useOneshotGuard } from '@/router/oneshot-guard'
+import { MINUTE, STALE_TIME } from '@/types/time'
 
 export function registerPlugins(app: App) {
   app
@@ -35,6 +36,10 @@ export function registerPlugins(app: App) {
     .use(router)
     .use(pinia)
     .use(PiniaColada, {
+      queryOptions: {
+        staleTime: STALE_TIME.DEFAULT,
+        gcTime: 30 * MINUTE,
+      },
       plugins: [
         PiniaColadaQueryHooksPlugin({
           onError: globalErrorHandler,

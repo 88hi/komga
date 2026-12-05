@@ -83,20 +83,7 @@
     if (hdr) hdr.style.backgroundColor = 'rgba(255,255,255,0.06)';
   }
 
-  function openKomgaFrame(updateHash) {
-    if (!isLoggedIn()) {
-      window.location.href = '/web/';
-      return;
-    }
-
-    if (updateHash && !isKomgaHash()) {
-      try {
-        history.pushState({ komga: true }, '', window.location.pathname + window.location.search + HASH_ROUTE);
-      } catch (e) {
-        window.location.hash = HASH_ROUTE;
-      }
-    }
-
+  function ensureKomgaFrame(visible) {
     var container = document.getElementById(CONTAINER_ID);
     if (!container) {
       container = document.createElement('div');
@@ -109,7 +96,7 @@
         'bottom: 0',
         'z-index: 1500',
         'background: #121212',
-        'display: flex',
+        'display: ' + (visible ? 'flex' : 'none'),
         'flex-direction: column',
       ].join(';');
 
@@ -149,9 +136,33 @@
       container.appendChild(iframe);
       container.appendChild(backBtn);
       document.body.appendChild(container);
-    } else {
+    } else if (visible) {
       container.style.display = 'flex';
     }
+    return container;
+  }
+
+  function prewarmKomgaFrame() {
+    if (document.getElementById(CONTAINER_ID)) return;
+    if (!isLoggedIn() || isVideoPlayerRoute() || !document.body) return;
+    ensureKomgaFrame(false);
+  }
+
+  function openKomgaFrame(updateHash) {
+    if (!isLoggedIn()) {
+      window.location.href = '/web/';
+      return;
+    }
+
+    if (updateHash && !isKomgaHash()) {
+      try {
+        history.pushState({ komga: true }, '', window.location.pathname + window.location.search + HASH_ROUTE);
+      } catch (e) {
+        window.location.hash = HASH_ROUTE;
+      }
+    }
+
+    ensureKomgaFrame(true);
 
     var nav = document.getElementById(NAV_ID);
     if (nav) nav.classList.add('navMenuOption-selected');
@@ -423,6 +434,9 @@
     var ticks = 0;
     var timer = setInterval(function () {
       injectAll();
+      if (ticks === 3 || ticks === 10) {
+        prewarmKomgaFrame();
+      }
       ticks++;
       if (ticks >= 30) clearInterval(timer);
     }, 500);

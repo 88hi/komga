@@ -118,7 +118,7 @@ defineProps<{
 
 const intl = useIntl()
 const { isAdmin } = useCurrentUser()
-const { unpinned, pinned, refresh } = useUserLibraries()
+const { unpinned, pinned } = useUserLibraries()
 const { activator: createLibraryActivator, prepareDialog: prepareCreateLibrary } =
   useCreateLibraryDialog()
 
@@ -144,7 +144,4 @@ function openCreateLibrary() {
 
 const id = useId()
 const bottomSheet = ref(false)
-
-// ensure freshness, especially if libraries have been reordered
-void refresh()
 </script>
