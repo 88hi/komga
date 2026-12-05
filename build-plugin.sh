@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NEXT_UI_DIR="$ROOT_DIR/next-ui"
-PLUGIN_DIR="$ROOT_DIR/jellyfin-plugin-komga/Jellyfin.Plugin.Komga"
+PLUGIN_DIR="$ROOT_DIR/Jellyfin.Plugin.Komga"
 UI_ASSETS_DIR="$PLUGIN_DIR/Web/Assets/ui"
-OUT_DIR="$ROOT_DIR/jellyfin-plugin-komga/dist"
+OUT_DIR="$ROOT_DIR/dist"
 PKG_DIR="$OUT_DIR/Komga"
 
 echo "==> Building next-ui..."
@@ -25,7 +25,7 @@ dotnet build "$PLUGIN_DIR/Jellyfin.Plugin.Komga.csproj" -c Release -o "$OUT_DIR/
 
 echo "==> Collecting clean plugin payload (reuses Jellyfin 12 runtime libraries)..."
 cp "$OUT_DIR/publish/Jellyfin.Plugin.Komga.dll" "$PKG_DIR/"
-cp "$ROOT_DIR/jellyfin-plugin-komga/meta.json" "$PKG_DIR/"
+cp "$ROOT_DIR/meta.json" "$PKG_DIR/"
 
 pushd "$OUT_DIR" >/dev/null
 zip -r "Jellyfin.Plugin.Komga_1.0.0.0.zip" "Komga" >/dev/null

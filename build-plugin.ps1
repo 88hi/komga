@@ -1,10 +1,10 @@
 $ErrorActionPreference = "Stop"
 
-$RootDir = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $NextUiDir = Join-Path $RootDir "next-ui"
-$PluginDir = Join-Path $RootDir "jellyfin-plugin-komga\Jellyfin.Plugin.Komga"
+$PluginDir = Join-Path $RootDir "Jellyfin.Plugin.Komga"
 $UiAssetsDir = Join-Path $PluginDir "Web\Assets\ui"
-$OutDir = Join-Path $RootDir "jellyfin-plugin-komga\dist"
+$OutDir = Join-Path $RootDir "dist"
 $PkgDir = Join-Path $OutDir "Komga"
 
 Write-Host "==> Building next-ui..."
@@ -24,7 +24,7 @@ $PublishDir = Join-Path $OutDir "publish"
 dotnet build (Join-Path $PluginDir "Jellyfin.Plugin.Komga.csproj") -c Release -o $PublishDir
 
 Copy-Item (Join-Path $PublishDir "Jellyfin.Plugin.Komga.dll") $PkgDir
-Copy-Item (Join-Path $RootDir "jellyfin-plugin-komga\meta.json") $PkgDir
+Copy-Item (Join-Path $RootDir "meta.json") $PkgDir
 
 $ZipPath = Join-Path $OutDir "Jellyfin.Plugin.Komga_1.0.0.0.zip"
 Compress-Archive -Path $PkgDir -DestinationPath $ZipPath -Force

@@ -1,61 +1,44 @@
-[![Open Collective backers and sponsors](https://img.shields.io/opencollective/all/komga?label=OpenCollective%20Sponsors&color=success)](https://opencollective.com/komga) [![GitHub Sponsors](https://img.shields.io/github/sponsors/gotson?label=Github%20Sponsors&color=success)](https://github.com/sponsors/gotson)
-[![Discord](https://img.shields.io/discord/678794935368941569?label=Discord&color=blue)](https://discord.gg/TdRpkDu)
+# Komga for Jellyfin 12+（原生 C# 插件）
 
-[![GitHub release (latest SemVer)](https://img.shields.io/github/v/release/gotson/komga?color=blue&label=download&sort=semver)](https://github.com/gotson/komga/releases) [![GitHub all releases](https://img.shields.io/github/downloads/gotson/komga/total?color=blue&label=github%20downloads)](https://github.com/gotson/komga/releases)
-[![Docker Pulls](https://img.shields.io/docker/pulls/gotson/komga)](https://hub.docker.com/r/gotson/komga)
+将 Komga 的书架浏览、合集（Collections）、阅读列表（ReadLists）、漫画扫描与在线阅读体验直接集成进 Jellyfin 12+ 的原生 `.NET 10` 插件（无 JVM 依赖）。
 
-[![Translation status](https://hosted.weblate.org/widgets/komga/-/webui/svg-badge.svg)](https://hosted.weblate.org/engage/komga/)
+## 已实现功能
 
-# ![app icon](./.github/readme-images/app-icon.png) Komga
+- **复用 Jellyfin 账号与权限**
+  - 自动读取当前 Jellyfin Web 登录凭证并映射 `/komga/api/v2/users/me`，未登录时跳转至 Jellyfin 登录页 `/web/`。
+  - Jellyfin 管理员自动拥有 `ADMIN` 权限（触发扫描、管理合集/阅读列表、编辑元数据）。
+  - 书库可见性自动遵循 Jellyfin 用户的媒体库访问权限及年龄分级/标签限制。
+- **自动扫描 Jellyfin Books 媒体库（CBZ / ZIP / CBR / RAR）**
+  - 自动发现 Jellyfin 中所有 `Books` 类型媒体库路径，无需在插件中重复配置目录。
+  - 沿用 Komga 目录识别规则（子目录 -> 系列 Series，根目录文件 -> Oneshot 短篇），解析 `ComicInfo.xml` 元数据，并自动提取第 1 页生成封面缩略图缓存。
+  - Jellyfin 扫描完成后自动同步更新索引，支持通过 SSE 实时刷新界面。
+- **原生 Vue 3 在线漫画阅读器（Next-UI 内置）**
+  - 单页 / 双页（支持智能跨页与封面单页偏移）/ 长条瀑布流（Webtoon）三种模式。
+  - 从左到右（LTR）/ 日漫从右到左（RTL）阅读方向、四种缩放模式、背景色切换、页面缩略图浏览、快捷键翻页。
+  - 精确到页码的阅读进度持久化（SQLite），并同步已读/未读状态回 Jellyfin `UserDataManager`。
+- **合集（Collections）与阅读列表（ReadLists）**
+  - 完整支持新建、编辑、排序、自定义封面与按阅读列表顺序连读上/下一本。
+- **Jellyfin Web 集成**
+  - 在 Jellyfin 左侧导航栏自动注入 `漫画 / Komga` 入口，点击后在 Jellyfin 框架内全屏加载 `/komga/`。
 
-Komga is a media server for your comics, mangas, BDs, magazines and eBooks.
+## 构建与打包（Windows / Linux）
 
-#### Chat on [Discord](https://discord.gg/TdRpkDu)
+### 方式一：Linux / WSL 下构建 Windows 插件包
+```bash
+./jellyfin-plugin-komga/build-plugin.sh
+```
 
-## Features
+### 方式二：Windows PowerShell 下构建插件包
+```powershell
+.\jellyfin-plugin-komga\build-plugin.ps1
+```
 
-- Browse libraries, series and books via a responsive web UI that works on desktop, tablets and phones
-- Organize your library with collections and read lists
-- Edit metadata for your series and books
-- Import embedded metadata automatically
-- Webreader with multiple reading modes
-- Manage multiple users, with per-library access control, age restrictions, and labels restrictions
-- Offers a REST API, many community tools and scripts can interact with Komga
-- OPDS v1 and v2 support
-- Kobo Sync with your Kobo eReader
-- KOReader Sync
-- Download book files, whole series, or read lists
-- Duplicate files detection
-- Duplicate pages detection and removal
-- Import books from outside your libraries directly into your series folder
-- Import ComicRack `cbl` read lists
+产物将生成在：`jellyfin-plugin-komga/dist/Jellyfin.Plugin.Komga_1.0.0.0.zip`
 
-## Installation
+## Windows Jellyfin 12 安装步骤
 
-Refer to the [website](https://komga.org/docs/category/installation) for instructions.
-
-## Documentation
-
-Head over to our [website](https://komga.org) for more information.
-
-## Develop in Komga
-
-Check the [development guidelines](./DEVELOPING.md).
-
-## Translation
-
-[![Translation status](https://hosted.weblate.org/widgets/komga/-/webui/horizontal-auto.svg)](https://hosted.weblate.org/engage/komga/)
-
-## Powered by
-
-[![Jetbrains_logo](./.github/readme-images/jetbrains.svg)](https://www.jetbrains.com/?from=Komga)
-
-Thanks to [JetBrains](https://www.jetbrains.com/?from=Komga) for providing the development environment that helps us develop Komga.
-
-[![Chromatic logo](https://user-images.githubusercontent.com/321738/84662277-e3db4f80-af1b-11ea-88f5-91d67a5e59f6.png)](https://www.chromatic.com)
-
-Thanks to [Chromatic](https://www.chromatic.com/) for providing the visual testing platform that helps us review UI changes and catch visual regressions.
-
-## Credits
-
-The Komga icon is based on an icon made by [Freepik](https://www.freepik.com/home) from www.flaticon.com
+1. 打开 Jellyfin 插件目录（通常为 `%ProgramData%\Jellyfin\Server\plugins\` 或便携版的 `config\plugins\`）。
+2. 将压缩包解压到 `plugins\Komga\` 目录中（确保 `Jellyfin.Plugin.Komga.dll` 与 `meta.json` 位于 `plugins\Komga\` 目录下）。
+3. 重启 Jellyfin Server。
+4. 在 Jellyfin 后台添加（或确认已有）类型为 **书籍（Books）** 的媒体库并指向你的 CBZ/CBR 漫画文件夹。
+5. 刷新浏览器，点击左侧菜单栏中的 **漫画 / Komga** 即可使用（也可在 `控制台 -> 插件 -> Komga` 手动触发全量扫描）。
