@@ -213,14 +213,21 @@ export function useEntitiesActions(
     useAddToCollectionDialog()
 
   function addToCollection(callback: () => void) {
-    showAddToCollectionDialog(
-      toValue(entities).flatMap((e) => {
-        if (isSeries(e)) return [e.id]
-        if (isBook(e) && e.oneshot) return [e.seriesId]
-        return []
-      }),
-      callback,
-    )
+    const items = toValue(entities)
+    const seriesIds = items.flatMap((e) => {
+      if (isSeries(e)) return [e.id]
+      if (isBook(e) && e.oneshot) return [e.seriesId]
+      return []
+    })
+    const libraryIds = [
+      ...new Set(
+        items.flatMap((e) => {
+          if (isSeries(e) || (isBook(e) && e.oneshot)) return [e.libraryId]
+          return []
+        }),
+      ),
+    ]
+    showAddToCollectionDialog(seriesIds, callback, libraryIds)
   }
   //endregion
 

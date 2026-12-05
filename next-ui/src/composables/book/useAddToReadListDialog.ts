@@ -5,7 +5,7 @@ import { useDisplay } from 'vuetify/framework'
 import { useMessagesStore } from '@/stores/messages'
 import AddToReadList from '@/components/readlist/AddTo.vue'
 import { commonMessages } from '@/utils/i18n/common-messages'
-import { isBook, isSeries } from '@/functions/entity'
+import { isBook } from '@/functions/entity'
 import type { BookDto, ReadListDto, SeriesDto } from '@/generated/openapi'
 
 export function useAddToReadListDialog() {
@@ -15,10 +15,13 @@ export function useAddToReadListDialog() {
   const messagesStore = useMessagesStore()
 
   const prepareDialog = (entities: (BookDto | SeriesDto)[], callback: () => void = () => {}) => {
-    const bookIds = entities.filter((e) => isBook(e)).map((it) => it.id)
-    const seriesIds = entities.filter((e) => isSeries(e)).map((it) => it.id)
+    const books = entities.filter((e) => isBook(e))
+    const bookIds = books.map((it) => it.id)
+    const libraryIds = [...new Set(books.map((it) => it.libraryId).filter(Boolean))]
 
+    dialogSimple.value.activator = undefined
     dialogSimple.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Add to read list dialog title',
         defaultMessage: 'Add to read list',
@@ -39,7 +42,7 @@ export function useAddToReadListDialog() {
       component: markRaw(AddToReadList),
       props: {
         bookIds: bookIds,
-        seriesIds: seriesIds,
+        libraryIds: libraryIds,
         onCreated: (rl: ReadListDto) => {
           messagesStore.messages.push({
             message: commonMessages.readListCreated,

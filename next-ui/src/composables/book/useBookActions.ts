@@ -78,8 +78,6 @@ export function useBookActions(
           {
             title: intl.formatMessage(actionDetails[ActionName.RemoveFromReadList].message),
             action: ActionName.RemoveFromReadList,
-            onMouseenter: (event: Event) =>
-              (removeFromReadListActivator.value = event.currentTarget as Element),
             onClick: () => {
               removeFromReadList(() => callback(ActionName.RemoveFromReadList))
             },
@@ -219,7 +217,8 @@ export function useBookActions(
     useAddToCollectionDialog()
 
   function addToCollection(callback: () => void) {
-    showAddToCollectionDialog([toValue(book).seriesId], callback)
+    const b = toValue(book)
+    showAddToCollectionDialog([b.seriesId], callback, [b.libraryId])
   }
   //endregion
 
@@ -233,8 +232,7 @@ export function useBookActions(
   //endregion
 
   //region Remove from read list
-  const { prepareDialog: showRemoveFromReadListDialog, activator: removeFromReadListActivator } =
-    useRemoveFromReadList()
+  const { prepareDialog: showRemoveFromReadListDialog } = useRemoveFromReadList()
 
   function removeFromReadList(callback: () => void) {
     if (contextReadListId.value)

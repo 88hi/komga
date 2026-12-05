@@ -13,8 +13,14 @@ export function useAddToCollectionDialog() {
   const display = useDisplay()
   const messagesStore = useMessagesStore()
 
-  const prepareDialog = (seriesIds: string[], callback: () => void = () => {}) => {
+  const prepareDialog = (
+    seriesIds: string[],
+    callback: () => void = () => {},
+    libraryIds: string[] = [],
+  ) => {
+    dialogSimple.value.activator = undefined
     dialogSimple.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Add to collection dialog title',
         defaultMessage: 'Add to collection',
@@ -34,6 +40,7 @@ export function useAddToCollectionDialog() {
       component: markRaw(AddToCollection),
       props: {
         seriesIds: seriesIds,
+        libraryIds: libraryIds,
         onCreated: (col: CollectionDto) => {
           messagesStore.messages.push({
             message: defineMessage({

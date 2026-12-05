@@ -55,9 +55,14 @@ public class ReadListsController : KomgaControllerBase
                     LastModifiedDate = r.LastModifiedDate,
                     BookIds = filteredIds,
                     Filtered = filteredIds.Count != r.BookIds.Count,
+                    LibraryId = r.LibraryId,
                 };
             })
-            .Where(r => libraryIds.Count == 0 || r.BookIds.Count > 0)
+            .Where(r =>
+                libraryIds.Count == 0 ||
+                (!string.IsNullOrEmpty(r.LibraryId)
+                    ? libraryIds.Contains(r.LibraryId, StringComparer.OrdinalIgnoreCase)
+                    : r.BookIds.Count > 0))
             .ToList();
 
         return Ok(PageDto<ReadListDto>.FromList(lists, page, size, unpaged));
@@ -85,6 +90,7 @@ public class ReadListsController : KomgaControllerBase
             LastModifiedDate = rl.LastModifiedDate,
             BookIds = filteredIds,
             Filtered = filteredIds.Count != rl.BookIds.Count,
+            LibraryId = rl.LibraryId,
         });
     }
 

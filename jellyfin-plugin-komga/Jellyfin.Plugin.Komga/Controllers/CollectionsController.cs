@@ -54,9 +54,14 @@ public class CollectionsController : KomgaControllerBase
                     LastModifiedDate = c.LastModifiedDate,
                     SeriesIds = filteredIds,
                     Filtered = filteredIds.Count != c.SeriesIds.Count,
+                    LibraryId = c.LibraryId,
                 };
             })
-            .Where(c => libraryIds.Count == 0 || c.SeriesIds.Count > 0)
+            .Where(c =>
+                libraryIds.Count == 0 ||
+                (!string.IsNullOrEmpty(c.LibraryId)
+                    ? libraryIds.Contains(c.LibraryId, StringComparer.OrdinalIgnoreCase)
+                    : c.SeriesIds.Count > 0))
             .ToList();
 
         return Ok(PageDto<CollectionDto>.FromList(cols, page, size, unpaged));
@@ -83,6 +88,7 @@ public class CollectionsController : KomgaControllerBase
             LastModifiedDate = col.LastModifiedDate,
             SeriesIds = filteredIds,
             Filtered = filteredIds.Count != col.SeriesIds.Count,
+            LibraryId = col.LibraryId,
         });
     }
 

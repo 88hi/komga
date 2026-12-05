@@ -24,6 +24,7 @@ export function useRemoveFromReadList() {
     const idsToRemove = entities.map((it) => it.id)
     let loadedReadList: ReadListDto | undefined
 
+    dialogConfirm.value.activator = undefined
     dialogConfirm.value.dialogProps = {
       shown: true,
       title: intl.formatMessage({
@@ -33,8 +34,8 @@ export function useRemoveFromReadList() {
       }),
       subtitle: '',
       maxWidth: 600,
-      mode: 'checkbox',
-      color: 'primary',
+      mode: 'click',
+      color: 'error',
       okText: intl.formatMessage({
         description: 'Remove from read list dialog: confirm button',
         defaultMessage: 'Remove',

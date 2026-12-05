@@ -70,8 +70,6 @@ export function useReadListActions(
           {
             title: intl.formatMessage(actionDetails[ActionName.Delete].message),
             action: ActionName.Delete,
-            onMouseenter: (event: Event) =>
-              (dialogConfirm.value.activator = event.currentTarget as Element),
             onClick: () => {
               deleteReadList()
             },
@@ -121,15 +119,18 @@ export function useReadListActions(
   const { mutateAsync: mutateDelete } = useDeleteReadList()
 
   function deleteReadList() {
+    const target = toValue(readList)
+    dialogConfirm.value.activator = undefined
     dialogConfirm.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Readlist delete dialog: title',
         defaultMessage: 'Delete read list',
         id: 'a5jT6x',
       }),
-      subtitle: toValue(readList).name,
+      subtitle: target.name,
       maxWidth: 600,
-      mode: 'checkbox',
+      mode: 'click',
       color: 'error',
       okText: intl.formatMessage({
         description: 'Readlist delete dialog: confirm button',
@@ -145,7 +146,7 @@ export function useReadListActions(
     }
     dialogConfirm.value.callback = (result: DialogResult) => {
       if (result === 'confirm') {
-        mutateDelete(toValue(readList).id)
+        mutateDelete(target.id)
           .then(() => {
             messagesStore.messages.push({
               message: intl.formatMessage(
@@ -155,7 +156,7 @@ export function useReadListActions(
                   id: 'Oj3xqB',
                 },
                 {
-                  readlist: toValue(readList).name,
+                  readlist: target.name,
                 },
               ),
             })

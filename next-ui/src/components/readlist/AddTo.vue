@@ -4,11 +4,21 @@
     style="min-height: 0"
   >
     <div class="flex-grow-0 flex-shrink-0">
+      <v-alert
+        v-if="isMixedLibraries"
+        type="warning"
+        variant="tonal"
+        density="compact"
+        class="mb-2"
+      >
+        仅支持将同一书库的书籍添加到对应书库的阅读列表，请取消跨书库选择。
+      </v-alert>
       <div class="d-flex ga-2 align-baseline pt-2">
         <v-text-field
           v-model="search"
           variant="outlined"
           clearable
+          :disabled="isMixedLibraries"
           :error-messages="errorMessages"
           :label="
             $formatMessage({
@@ -27,7 +37,7 @@
               id: '7gdpKG',
             })
           "
-          :disabled="isDuplicate || !search"
+          :disabled="isMixedLibraries || isDuplicate || !search"
           :loading="creating"
           @click="createReadList()"
         />
@@ -104,9 +114,10 @@ import { bookListQuery } from '@/colada/books'
 import { PageRequest } from '@/types/PageRequest'
 import { useImageCacheStore } from '@/stores/image-cache'
 
-const { bookIds = [], seriesIds = [] } = defineProps<{
+const { bookIds = [], seriesIds = [], libraryIds = [] } = defineProps<{
   bookIds?: string[]
   seriesIds?: string[]
+  libraryIds?: string[]
 }>()
 
 const emit = defineEmits<{
@@ -120,14 +131,19 @@ const cacheStore = useImageCacheStore()
 
 const search = ref<string>('')
 const searchDebounced = refDebounced(search, 500)
+const isMixedLibraries = computed(() => libraryIds.length > 1)
 
-const { data, hasNextPage, loadNextPage } = useInfiniteQuery(() =>
-  readListsListQueryInfinite({
+const { data, hasNextPage, loadNextPage } = useInfiniteQuery(() => ({
+  ...readListsListQueryInfinite({
+    libraryIds: libraryIds.length > 0 ? libraryIds : undefined,
     search: searchDebounced.value,
     sort: [{ key: 'lastModifiedDate', order: 'desc' }],
   }),
+  enabled: !isMixedLibraries.value,
+}))
+const dataFlat = computed(() =>
+  isMixedLibraries.value ? [] : data.value?.pages.flatMap((it) => it?.content ?? []),
 )
-const dataFlat = computed(() => data.value?.pages.flatMap((it) => it?.content ?? []))
 
 const isDuplicate = computed(
   () =>

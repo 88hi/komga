@@ -243,6 +243,7 @@ public class CollectionDto
     public DateTime CreatedDate { get; set; }
     public DateTime LastModifiedDate { get; set; }
     public bool Filtered { get; set; }
+    public string LibraryId { get; set; } = string.Empty;
 }
 
 public class CollectionCreationDto
@@ -269,6 +270,7 @@ public class ReadListDto
     public DateTime CreatedDate { get; set; }
     public DateTime LastModifiedDate { get; set; }
     public bool Filtered { get; set; }
+    public string LibraryId { get; set; } = string.Empty;
 }
 
 public class ReadListCreationDto

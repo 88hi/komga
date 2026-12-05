@@ -195,7 +195,8 @@ export function useSeriesActions(
     useAddToCollectionDialog()
 
   function addToCollection(callback: () => void) {
-    showAddToCollectionDialog([toValue(series).id], callback)
+    const s = toValue(series)
+    showAddToCollectionDialog([s.id], callback, [s.libraryId])
   }
   //endregion
 

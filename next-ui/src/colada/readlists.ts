@@ -157,6 +157,7 @@ export const useUpdateReadList = defineMutation(() => {
       }),
     onSuccess: (_data, { readListId }) => {
       clearReadList(readListId)
+      clearAllReadLists()
     },
   })
 })
@@ -171,6 +172,7 @@ export const useDeleteReadList = defineMutation(() => {
       }),
     onSuccess: (_data, readListId) => {
       clearReadList(readListId)
+      clearAllReadLists()
     },
   })
 })

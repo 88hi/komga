@@ -4,11 +4,21 @@
     style="min-height: 0"
   >
     <div class="flex-grow-0 flex-shrink-0">
+      <v-alert
+        v-if="isMixedLibraries"
+        type="warning"
+        variant="tonal"
+        density="compact"
+        class="mb-2"
+      >
+        仅支持将同一书库的系列添加到对应书库的合集，请取消跨书库选择。
+      </v-alert>
       <div class="d-flex ga-2 align-baseline pt-2">
         <v-text-field
           v-model="search"
           variant="outlined"
           clearable
+          :disabled="isMixedLibraries"
           :error-messages="errorMessages"
           :label="
             $formatMessage({
@@ -27,7 +37,7 @@
               id: '4Ybicn',
             })
           "
-          :disabled="isDuplicate || !search"
+          :disabled="isMixedLibraries || isDuplicate || !search"
           :loading="creating"
           @click="createCollection()"
         />
@@ -102,8 +112,9 @@ import {
 } from '@/colada/collections'
 import { useImageCacheStore } from '@/stores/image-cache'
 
-const { seriesIds = [] } = defineProps<{
+const { seriesIds = [], libraryIds = [] } = defineProps<{
   seriesIds?: string[]
+  libraryIds?: string[]
 }>()
 
 const emit = defineEmits<{
@@ -117,14 +128,19 @@ const cacheStore = useImageCacheStore()
 
 const search = ref<string>('')
 const searchDebounced = refDebounced(search, 500)
+const isMixedLibraries = computed(() => libraryIds.length > 1)
 
-const { data, hasNextPage, loadNextPage } = useInfiniteQuery(() =>
-  collectionsListQueryInfinite({
+const { data, hasNextPage, loadNextPage } = useInfiniteQuery(() => ({
+  ...collectionsListQueryInfinite({
+    libraryIds: libraryIds.length > 0 ? libraryIds : undefined,
     search: searchDebounced.value,
     sort: [{ key: 'lastModifiedDate', order: 'desc' }],
   }),
+  enabled: !isMixedLibraries.value,
+}))
+const dataFlat = computed(() =>
+  isMixedLibraries.value ? [] : data.value?.pages.flatMap((it) => it?.content ?? []),
 )
-const dataFlat = computed(() => data.value?.pages.flatMap((it) => it?.content ?? []))
 
 const isDuplicate = computed(
   () =>

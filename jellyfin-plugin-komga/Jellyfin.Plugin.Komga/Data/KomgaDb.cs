@@ -260,6 +260,28 @@ public class KomgaDb
         cmd.ExecuteNonQuery();
 
         EnsureLibrariesColumns(conn);
+        EnsureLibraryScopedListColumns(conn);
+    }
+
+    private static void EnsureLibraryScopedListColumns(SqliteConnection conn)
+    {
+        foreach (var table in new[] { "collections", "readlists" })
+        {
+            var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var pragma = conn.CreateCommand())
+            {
+                pragma.CommandText = $"PRAGMA table_info({table})";
+                using var reader = pragma.ExecuteReader();
+                while (reader.Read()) cols.Add(reader.GetString(1));
+            }
+
+            if (!cols.Contains("library_id"))
+            {
+                using var alter = conn.CreateCommand();
+                alter.CommandText = $"ALTER TABLE {table} ADD COLUMN library_id TEXT NOT NULL DEFAULT ''";
+                alter.ExecuteNonQuery();
+            }
+        }
     }
 
     private static void EnsureLibrariesColumns(SqliteConnection conn)
@@ -996,7 +1018,7 @@ public class KomgaDb
         var list = new List<CollectionDto>();
         using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, name, ordered, created_date, last_modified_date FROM collections ORDER BY name COLLATE NOCASE";
+        cmd.CommandText = "SELECT id, name, ordered, created_date, last_modified_date, library_id FROM collections ORDER BY name COLLATE NOCASE";
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
@@ -1007,6 +1029,7 @@ public class KomgaDb
                 Ordered = reader.GetInt32(2) != 0,
                 CreatedDate = FromIso(reader.GetString(3)),
                 LastModifiedDate = FromIso(reader.GetString(4)),
+                LibraryId = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
                 SeriesIds = new List<string>(),
                 Filtered = false,
             });
@@ -1015,6 +1038,10 @@ public class KomgaDb
         foreach (var col in list)
         {
             col.SeriesIds = GetCollectionSeriesIds(conn, col.Id);
+            if (string.IsNullOrEmpty(col.LibraryId) && col.SeriesIds.Count > 0)
+            {
+                col.LibraryId = ResolveSeriesLibraryId(conn, col.SeriesIds[0]);
+            }
         }
 
         return list;
@@ -1024,7 +1051,7 @@ public class KomgaDb
     {
         using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, name, ordered, created_date, last_modified_date FROM collections WHERE id = $id";
+        cmd.CommandText = "SELECT id, name, ordered, created_date, last_modified_date, library_id FROM collections WHERE id = $id";
         cmd.Parameters.AddWithValue("$id", id);
         using var reader = cmd.ExecuteReader();
         if (!reader.Read()) return null;
@@ -1036,10 +1063,33 @@ public class KomgaDb
             Ordered = reader.GetInt32(2) != 0,
             CreatedDate = FromIso(reader.GetString(3)),
             LastModifiedDate = FromIso(reader.GetString(4)),
+            LibraryId = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
         };
         reader.Close();
         dto.SeriesIds = GetCollectionSeriesIds(conn, dto.Id);
+        if (string.IsNullOrEmpty(dto.LibraryId) && dto.SeriesIds.Count > 0)
+        {
+            dto.LibraryId = ResolveSeriesLibraryId(conn, dto.SeriesIds[0]);
+        }
         return dto;
+    }
+
+    private static string ResolveSeriesLibraryId(SqliteConnection conn, string seriesId, SqliteTransaction? tx = null)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT library_id FROM series WHERE id = $sid";
+        cmd.Parameters.AddWithValue("$sid", seriesId);
+        return cmd.ExecuteScalar() as string ?? string.Empty;
+    }
+
+    private static string ResolveBookLibraryId(SqliteConnection conn, string bookId, SqliteTransaction? tx = null)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT library_id FROM books WHERE id = $bid";
+        cmd.Parameters.AddWithValue("$bid", bookId);
+        return cmd.ExecuteScalar() as string ?? string.Empty;
     }
 
     private static List<string> GetCollectionSeriesIds(SqliteConnection conn, string collectionId)
@@ -1061,22 +1111,28 @@ public class KomgaDb
         using var conn = OpenConnection();
         using var tx = conn.BeginTransaction();
 
+        var libraryId = dto.SeriesIds.Count > 0 ? ResolveSeriesLibraryId(conn, dto.SeriesIds[0], tx) : string.Empty;
+        var scopedSeriesIds = string.IsNullOrEmpty(libraryId)
+            ? dto.SeriesIds
+            : dto.SeriesIds.Where(sid => string.Equals(ResolveSeriesLibraryId(conn, sid, tx), libraryId, StringComparison.OrdinalIgnoreCase)).ToList();
+
         using (var cmd = conn.CreateCommand())
         {
             cmd.Transaction = tx;
             cmd.CommandText = """
-                INSERT INTO collections (id, name, ordered, created_date, last_modified_date)
-                VALUES ($id, $name, $ordered, $created, $modified)
+                INSERT INTO collections (id, name, ordered, created_date, last_modified_date, library_id)
+                VALUES ($id, $name, $ordered, $created, $modified, $libraryId)
                 """;
             cmd.Parameters.AddWithValue("$id", id);
             cmd.Parameters.AddWithValue("$name", dto.Name.Trim());
             cmd.Parameters.AddWithValue("$ordered", dto.Ordered ? 1 : 0);
             cmd.Parameters.AddWithValue("$created", ToIso(now));
             cmd.Parameters.AddWithValue("$modified", ToIso(now));
+            cmd.Parameters.AddWithValue("$libraryId", libraryId);
             cmd.ExecuteNonQuery();
         }
 
-        ReplaceCollectionSeries(conn, tx, id, dto.SeriesIds);
+        ReplaceCollectionSeries(conn, tx, id, scopedSeriesIds);
         tx.Commit();
 
         return GetCollectionById(id)!;
@@ -1091,23 +1147,33 @@ public class KomgaDb
         using var conn = OpenConnection();
         using var tx = conn.BeginTransaction();
 
+        var libraryId = existing.LibraryId;
+        if (string.IsNullOrEmpty(libraryId) && dto.SeriesIds is { Count: > 0 })
+        {
+            libraryId = ResolveSeriesLibraryId(conn, dto.SeriesIds[0], tx);
+        }
+
         using (var cmd = conn.CreateCommand())
         {
             cmd.Transaction = tx;
             cmd.CommandText = """
-                UPDATE collections SET name = $name, ordered = $ordered, last_modified_date = $modified
+                UPDATE collections SET name = $name, ordered = $ordered, last_modified_date = $modified, library_id = $libraryId
                 WHERE id = $id
                 """;
             cmd.Parameters.AddWithValue("$id", id);
             cmd.Parameters.AddWithValue("$name", (dto.Name ?? existing.Name).Trim());
             cmd.Parameters.AddWithValue("$ordered", (dto.Ordered ?? existing.Ordered) ? 1 : 0);
             cmd.Parameters.AddWithValue("$modified", ToIso(now));
+            cmd.Parameters.AddWithValue("$libraryId", libraryId);
             cmd.ExecuteNonQuery();
         }
 
         if (dto.SeriesIds is not null)
         {
-            ReplaceCollectionSeries(conn, tx, id, dto.SeriesIds);
+            var scopedSeriesIds = string.IsNullOrEmpty(libraryId)
+                ? dto.SeriesIds
+                : dto.SeriesIds.Where(sid => string.Equals(ResolveSeriesLibraryId(conn, sid, tx), libraryId, StringComparison.OrdinalIgnoreCase)).ToList();
+            ReplaceCollectionSeries(conn, tx, id, scopedSeriesIds);
         }
 
         tx.Commit();
@@ -1150,14 +1216,14 @@ public class KomgaDb
         }
     }
 
-    // ─── ReadLists ──────────────────────────────────────────────────────────
+    // ─── Read Lists ─────────────────────────────────────────────────────────
 
     public List<ReadListDto> GetReadLists()
     {
         var list = new List<ReadListDto>();
         using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, name, summary, ordered, created_date, last_modified_date FROM readlists ORDER BY name COLLATE NOCASE";
+        cmd.CommandText = "SELECT id, name, summary, ordered, created_date, last_modified_date, library_id FROM readlists ORDER BY name COLLATE NOCASE";
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
@@ -1169,6 +1235,7 @@ public class KomgaDb
                 Ordered = reader.GetInt32(3) != 0,
                 CreatedDate = FromIso(reader.GetString(4)),
                 LastModifiedDate = FromIso(reader.GetString(5)),
+                LibraryId = reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
                 BookIds = new List<string>(),
                 Filtered = false,
             });
@@ -1177,6 +1244,10 @@ public class KomgaDb
         foreach (var rl in list)
         {
             rl.BookIds = GetReadListBookIds(conn, rl.Id);
+            if (string.IsNullOrEmpty(rl.LibraryId) && rl.BookIds.Count > 0)
+            {
+                rl.LibraryId = ResolveBookLibraryId(conn, rl.BookIds[0]);
+            }
         }
 
         return list;
@@ -1186,7 +1257,7 @@ public class KomgaDb
     {
         using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, name, summary, ordered, created_date, last_modified_date FROM readlists WHERE id = $id";
+        cmd.CommandText = "SELECT id, name, summary, ordered, created_date, last_modified_date, library_id FROM readlists WHERE id = $id";
         cmd.Parameters.AddWithValue("$id", id);
         using var reader = cmd.ExecuteReader();
         if (!reader.Read()) return null;
@@ -1199,9 +1270,14 @@ public class KomgaDb
             Ordered = reader.GetInt32(3) != 0,
             CreatedDate = FromIso(reader.GetString(4)),
             LastModifiedDate = FromIso(reader.GetString(5)),
+            LibraryId = reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
         };
         reader.Close();
         dto.BookIds = GetReadListBookIds(conn, dto.Id);
+        if (string.IsNullOrEmpty(dto.LibraryId) && dto.BookIds.Count > 0)
+        {
+            dto.LibraryId = ResolveBookLibraryId(conn, dto.BookIds[0]);
+        }
         return dto;
     }
 
@@ -1224,12 +1300,17 @@ public class KomgaDb
         using var conn = OpenConnection();
         using var tx = conn.BeginTransaction();
 
+        var libraryId = dto.BookIds.Count > 0 ? ResolveBookLibraryId(conn, dto.BookIds[0], tx) : string.Empty;
+        var scopedBookIds = string.IsNullOrEmpty(libraryId)
+            ? dto.BookIds
+            : dto.BookIds.Where(bid => string.Equals(ResolveBookLibraryId(conn, bid, tx), libraryId, StringComparison.OrdinalIgnoreCase)).ToList();
+
         using (var cmd = conn.CreateCommand())
         {
             cmd.Transaction = tx;
             cmd.CommandText = """
-                INSERT INTO readlists (id, name, summary, ordered, created_date, last_modified_date)
-                VALUES ($id, $name, $summary, $ordered, $created, $modified)
+                INSERT INTO readlists (id, name, summary, ordered, created_date, last_modified_date, library_id)
+                VALUES ($id, $name, $summary, $ordered, $created, $modified, $libraryId)
                 """;
             cmd.Parameters.AddWithValue("$id", id);
             cmd.Parameters.AddWithValue("$name", dto.Name.Trim());
@@ -1237,10 +1318,11 @@ public class KomgaDb
             cmd.Parameters.AddWithValue("$ordered", dto.Ordered ? 1 : 0);
             cmd.Parameters.AddWithValue("$created", ToIso(now));
             cmd.Parameters.AddWithValue("$modified", ToIso(now));
+            cmd.Parameters.AddWithValue("$libraryId", libraryId);
             cmd.ExecuteNonQuery();
         }
 
-        ReplaceReadListBooks(conn, tx, id, dto.BookIds);
+        ReplaceReadListBooks(conn, tx, id, scopedBookIds);
         tx.Commit();
 
         return GetReadListById(id)!;
@@ -1255,11 +1337,17 @@ public class KomgaDb
         using var conn = OpenConnection();
         using var tx = conn.BeginTransaction();
 
+        var libraryId = existing.LibraryId;
+        if (string.IsNullOrEmpty(libraryId) && dto.BookIds is { Count: > 0 })
+        {
+            libraryId = ResolveBookLibraryId(conn, dto.BookIds[0], tx);
+        }
+
         using (var cmd = conn.CreateCommand())
         {
             cmd.Transaction = tx;
             cmd.CommandText = """
-                UPDATE readlists SET name = $name, summary = $summary, ordered = $ordered, last_modified_date = $modified
+                UPDATE readlists SET name = $name, summary = $summary, ordered = $ordered, last_modified_date = $modified, library_id = $libraryId
                 WHERE id = $id
                 """;
             cmd.Parameters.AddWithValue("$id", id);
@@ -1267,12 +1355,16 @@ public class KomgaDb
             cmd.Parameters.AddWithValue("$summary", dto.Summary ?? existing.Summary);
             cmd.Parameters.AddWithValue("$ordered", (dto.Ordered ?? existing.Ordered) ? 1 : 0);
             cmd.Parameters.AddWithValue("$modified", ToIso(now));
+            cmd.Parameters.AddWithValue("$libraryId", libraryId);
             cmd.ExecuteNonQuery();
         }
 
         if (dto.BookIds is not null)
         {
-            ReplaceReadListBooks(conn, tx, id, dto.BookIds);
+            var scopedBookIds = string.IsNullOrEmpty(libraryId)
+                ? dto.BookIds
+                : dto.BookIds.Where(bid => string.Equals(ResolveBookLibraryId(conn, bid, tx), libraryId, StringComparison.OrdinalIgnoreCase)).ToList();
+            ReplaceReadListBooks(conn, tx, id, scopedBookIds);
         }
 
         tx.Commit();
