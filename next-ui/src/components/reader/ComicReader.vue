@@ -345,6 +345,11 @@
       v-else
       ref="pagedStageRef"
       class="komga-reader-stage"
+      :class="{
+        'komga-reader-stage--fit-screen': settings.fit === 'screen' && settings.zoom <= 100,
+        'komga-reader-stage--fit-width':
+          (settings.fit === 'width' || settings.fit === 'widthShrinkOnly') && settings.zoom <= 100,
+      }"
       @click="onStageClick"
       @contextmenu.prevent="showToolbars = !showToolbars"
       @dblclick="onStageDblClick"
@@ -362,6 +367,7 @@
           :class="{
             'komga-reader-spread--rtl': readerDirection === 'rtl',
             'komga-reader-spread--fit': settings.fit === 'screen' || settings.fit === 'height',
+            'komga-reader-spread--double': displayedPageNumbers.length > 1,
           }"
           :style="spreadZoomStyle"
         >
@@ -783,18 +789,21 @@
           />
 
           <div class="d-flex align-center justify-space-between text-caption mt-2">
-            <span>后台预加载后续页数</span>
-            <span>{{ settings.preloadPages }} 页</span>
+            <span>后台预加载后续书籍</span>
+            <span>{{ settings.preloadBooks === 0 ? '关闭' : `${settings.preloadBooks} 本` }}</span>
           </div>
           <v-slider
-            v-model="settings.preloadPages"
-            :min="1"
-            :max="6"
+            v-model="settings.preloadBooks"
+            :min="0"
+            :max="5"
             :step="1"
             density="compact"
             hide-details
             color="primary"
           />
+          <div class="text-caption text-medium-emphasis">
+            后台预缓存接下来多本漫画的页面，切换下一话更流畅
+          </div>
 
           <v-divider class="my-3" />
 
@@ -1016,6 +1025,7 @@ interface ReaderSettings {
   autoFullscreen: boolean
   showPageIndicator: boolean
   preloadPages: number
+  preloadBooks: number
   background: string
   brightness: number
   contrast: number
@@ -1041,7 +1051,8 @@ const DEFAULT_SETTINGS: ReaderSettings = {
   autoHideToolbars: false,
   autoFullscreen: false,
   showPageIndicator: true,
-  preloadPages: 3,
+  preloadPages: 6,
+  preloadBooks: 1,
   background: '#000000',
   brightness: 100,
   contrast: 100,
@@ -1653,20 +1664,95 @@ async function setCurrentPageAsPoster(target: 'book' | 'series') {
   }
 }
 
-// Preload upcoming pages
+const preloadedImageUrls = new Set<string>()
+const preloadedBookCache = new Map<string, { book: BookDto; pages: PageDto[] }>()
+
+function preloadImageUrl(url: string | undefined): Promise<void> {
+  if (!url || preloadedImageUrls.has(url)) return Promise.resolve()
+  preloadedImageUrls.add(url)
+  if (preloadedImageUrls.size > 400) {
+    const first = preloadedImageUrls.values().next().value
+    if (first) preloadedImageUrls.delete(first)
+  }
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => resolve()
+    img.onerror = () => resolve()
+    img.src = url
+  })
+}
+
+function cachePreloadedBook(b: BookDto, p: PageDto[]) {
+  preloadedBookCache.set(b.id, { book: b, pages: p })
+  if (preloadedBookCache.size > 12) {
+    const firstKey = preloadedBookCache.keys().next().value
+    if (firstKey) preloadedBookCache.delete(firstKey)
+  }
+}
+
+// Preload upcoming pages in the current book automatically
 watch(
   [() => props.bookId, currentPage, pages],
   ([id, page, list]) => {
     if (!id || list.length === 0) return
-    const count = Math.max(1, Math.min(6, settings.value.preloadPages))
+    const count = 6
     for (let offset = 1; offset <= count; offset++) {
       const p = page + offset
       if (p <= list.length) {
-        const url = bookPageUrl(id, p)
-        if (url) {
-          const img = new Image()
-          img.src = url
+        void preloadImageUrl(bookPageUrl(id, p))
+      }
+    }
+  },
+  { immediate: true },
+)
+
+// Preload upcoming books (metadata + page list + images) in the background
+let preloadBooksSeq = 0
+watch(
+  [() => props.bookId, () => props.readListId, () => settings.value.preloadBooks],
+  async ([startBookId, readListId, rawCount]) => {
+    const seq = ++preloadBooksSeq
+    const bookCount = Math.max(0, Math.min(5, Math.round(rawCount ?? 0)))
+    if (!startBookId || bookCount <= 0) return
+
+    let cursorId = startBookId
+    for (let step = 1; step <= bookCount; step++) {
+      if (seq !== preloadBooksSeq) return
+      let sibling: BookDto | undefined
+      try {
+        sibling = readListId
+          ? await komgaGetBookSiblingNextInReadList({
+              path: { id: readListId, bookId: cursorId },
+            })
+          : await komgaGetBookSiblingNext({ path: { bookId: cursorId } })
+      } catch {
+        break
+      }
+
+      if (!sibling || seq !== preloadBooksSeq) break
+      cursorId = sibling.id
+
+      let siblingPages = preloadedBookCache.get(sibling.id)?.pages
+      if (!siblingPages) {
+        try {
+          siblingPages = (await komgaGetBookPages({ path: { bookId: sibling.id } })) ?? []
+          if (siblingPages.length > 0) {
+            cachePreloadedBook(sibling, siblingPages)
+          }
+        } catch {
+          continue
         }
+      }
+
+      if (seq !== preloadBooksSeq || !siblingPages || siblingPages.length === 0) continue
+
+      // Preload up to 30 pages for the immediate next book, 8 pages for further books, in small batches
+      const maxPagesToPreload = step === 1 ? Math.min(30, siblingPages.length) : Math.min(8, siblingPages.length)
+      const batchSize = 3
+      for (let i = 0; i < maxPagesToPreload; i += batchSize) {
+        if (seq !== preloadBooksSeq) return
+        const batch = siblingPages.slice(i, i + batchSize)
+        await Promise.all(batch.map((pg) => preloadImageUrl(bookPageUrl(sibling.id, pg.number))))
       }
     }
   },
@@ -1743,10 +1829,13 @@ async function loadBook(id: string) {
   nextBook.value = null
 
   try {
-    const [b, p] = await Promise.all([
-      komgaGetBookById({ path: { bookId: id } }),
-      komgaGetBookPages({ path: { bookId: id } }),
-    ])
+    const cached = preloadedBookCache.get(id)
+    const [b, p] = cached
+      ? [cached.book, cached.pages]
+      : await Promise.all([
+          komgaGetBookById({ path: { bookId: id } }),
+          komgaGetBookPages({ path: { bookId: id } }),
+        ])
 
     if (seq !== loadSeq) return
 
@@ -1756,6 +1845,9 @@ async function loadBook(id: string) {
     if (!b || pages.value.length === 0) {
       loadError.value = true
       return
+    }
+    if (!cached) {
+      cachePreloadedBook(b, pages.value)
     }
 
     emit('bookLoaded', b)
@@ -1954,6 +2046,16 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
+.komga-reader-stage--fit-screen {
+  overflow: hidden;
+}
+
+.komga-reader-stage--fit-width {
+  align-items: flex-start;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
 .komga-reader-spread {
   display: flex;
   align-items: center;
@@ -1961,12 +2063,18 @@ onUnmounted(() => {
   gap: 4px;
   max-width: 100%;
   max-height: 100%;
+  box-sizing: border-box;
   transition: transform 0.15s ease;
 }
 
 .komga-reader-spread--fit {
   width: 100%;
   height: 100%;
+}
+
+.komga-reader-spread--double {
+  width: 100%;
+  max-width: 100%;
 }
 
 .komga-reader-spread--rtl {
@@ -1976,6 +2084,8 @@ onUnmounted(() => {
 .komga-reader-img {
   display: block;
   object-fit: contain;
+  min-width: 0;
+  min-height: 0;
 }
 
 .komga-reader-img--screen {
@@ -1985,9 +2095,22 @@ onUnmounted(() => {
   height: auto;
 }
 
+.komga-reader-spread--double .komga-reader-img--screen {
+  max-width: calc(50% - 2px);
+  max-height: 100%;
+  flex: 0 1 auto;
+}
+
 .komga-reader-img--width {
   width: 100%;
+  max-width: 100%;
   height: auto;
+}
+
+.komga-reader-spread--double .komga-reader-img--width {
+  width: calc(50% - 2px);
+  max-width: calc(50% - 2px);
+  flex: 0 1 calc(50% - 2px);
 }
 
 .komga-reader-img--widthShrinkOnly {
@@ -1996,8 +2119,14 @@ onUnmounted(() => {
   height: auto;
 }
 
+.komga-reader-spread--double .komga-reader-img--widthShrinkOnly {
+  max-width: calc(50% - 2px);
+  flex: 0 1 auto;
+}
+
 .komga-reader-img--height {
   height: 100%;
+  max-height: 100%;
   width: auto;
 }
 
