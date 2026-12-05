@@ -47,6 +47,7 @@ const messagesStore = useMessagesStore()
 
 function changePassword() {
   dialogConfirmEdit.value.dialogProps = {
+    shown: true,
     title: intl.formatMessage(commonMessages.changePasswordDialogTitle),
     subtitle: currentUser.value?.email,
     maxWidth: 400,

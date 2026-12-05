@@ -122,6 +122,7 @@ const messagesStore = useMessagesStore()
 
 function editSections() {
   dialogConfirmEdit.value.dialogProps = {
+    shown: true,
     title: intl.formatMessage(editMessage),
     maxWidth: 500,
     cardTextProps: {

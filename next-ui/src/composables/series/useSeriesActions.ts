@@ -48,8 +48,6 @@ export function useSeriesActions(
           {
             title: intl.formatMessage(actionDetails[ActionName.AddToCollection].message),
             action: ActionName.AddToCollection,
-            onMouseenter: (event: Event) =>
-              (addToCollectionActivator.value = event.currentTarget as Element),
             onClick: () => {
               addToCollection(() => callback(ActionName.AddToCollection))
             },
@@ -61,8 +59,6 @@ export function useSeriesActions(
           {
             title: intl.formatMessage(actionDetails[ActionName.RemoveFromCollection].message),
             action: ActionName.RemoveFromCollection,
-            onMouseenter: (event: Event) =>
-              (removeFromCollectionActivator.value = event.currentTarget as Element),
             onClick: () => {
               removeFromCollection(() => callback(ActionName.RemoveFromCollection))
             },
@@ -111,8 +107,6 @@ export function useSeriesActions(
             title: intl.formatMessage(actionDetails[ActionName.EditEntity].message),
             icon: actionDetails[ActionName.EditEntity].icon,
             action: ActionName.EditEntity,
-            onMouseenter: (event: Event) =>
-              (editMetadataActivator.value = event.currentTarget as Element),
             onClick: () => {
               updateSeriesMetadata(() => callback(ActionName.EditEntity))
             },
@@ -150,8 +144,6 @@ export function useSeriesActions(
               id: 'J+H9cC',
             }),
             action: ActionName.Delete,
-            onMouseenter: (event: Event) =>
-              (dialogConfirm.value.activator = event.currentTarget as Element),
             onClick: () => {
               deleteSeries()
             },
@@ -191,8 +183,7 @@ export function useSeriesActions(
   ])
 
   //region Add to collection
-  const { prepareDialog: showAddToCollectionDialog, activator: addToCollectionActivator } =
-    useAddToCollectionDialog()
+  const { prepareDialog: showAddToCollectionDialog } = useAddToCollectionDialog()
 
   function addToCollection(callback: () => void) {
     const s = toValue(series)
@@ -201,10 +192,7 @@ export function useSeriesActions(
   //endregion
 
   //region Remove from collection
-  const {
-    prepareDialog: showRemoveFromCollectionDialog,
-    activator: removeFromCollectionActivator,
-  } = useRemoveFromCollection()
+  const { prepareDialog: showRemoveFromCollectionDialog } = useRemoveFromCollection()
 
   function removeFromCollection(callback: () => void) {
     if (contextCollectionId.value)
@@ -213,8 +201,7 @@ export function useSeriesActions(
   //endregion
 
   //region Update Series metadata
-  const { prepareDialog: showEditSeriesMetadataDialog, activator: editMetadataActivator } =
-    useEditDialog()
+  const { prepareDialog: showEditSeriesMetadataDialog } = useEditDialog()
 
   function updateSeriesMetadata(callback: () => void) {
     showEditSeriesMetadataDialog([toValue(series)], callback)
@@ -262,6 +249,7 @@ export function useSeriesActions(
 
   function deleteSeries() {
     dialogConfirm.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Series delete dialog: title',
         defaultMessage: 'Delete series files',

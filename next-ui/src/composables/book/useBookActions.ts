@@ -52,8 +52,6 @@ export function useBookActions(
           {
             title: intl.formatMessage(actionDetails[ActionName.AddToCollection].message),
             action: ActionName.AddToCollection,
-            onMouseenter: (event: Event) =>
-              (addToCollectionActivator.value = event.currentTarget as Element),
             onClick: () => {
               addToCollection(() => callback(ActionName.AddToCollection))
             },
@@ -65,8 +63,6 @@ export function useBookActions(
           {
             title: intl.formatMessage(actionDetails[ActionName.AddToReadList].message),
             action: ActionName.AddToReadList,
-            onMouseenter: (event: Event) =>
-              (addToReadListActivator.value = event.currentTarget as Element),
             onClick: () => {
               addToReadList(() => callback(ActionName.AddToReadList))
             },
@@ -126,8 +122,6 @@ export function useBookActions(
             title: intl.formatMessage(actionDetails[ActionName.EditEntity].message),
             icon: actionDetails[ActionName.EditEntity].icon,
             action: ActionName.EditEntity,
-            onMouseenter: (event: Event) =>
-              (editMetadataActivator.value = event.currentTarget as Element),
             onClick: () => {
               updateBookMetadata(() => callback(ActionName.EditEntity))
             },
@@ -166,8 +160,6 @@ export function useBookActions(
               id: 'vXhkpo',
             }),
             action: ActionName.Delete,
-            onMouseenter: (event: Event) =>
-              (dialogConfirm.value.activator = event.currentTarget as Element),
             onClick: () => {
               deleteBook()
             },
@@ -213,8 +205,7 @@ export function useBookActions(
   ])
 
   //region Add to collection
-  const { prepareDialog: showAddToCollectionDialog, activator: addToCollectionActivator } =
-    useAddToCollectionDialog()
+  const { prepareDialog: showAddToCollectionDialog } = useAddToCollectionDialog()
 
   function addToCollection(callback: () => void) {
     const b = toValue(book)
@@ -223,8 +214,7 @@ export function useBookActions(
   //endregion
 
   //region Add to read list
-  const { prepareDialog: showAddToReadListDialog, activator: addToReadListActivator } =
-    useAddToReadListDialog()
+  const { prepareDialog: showAddToReadListDialog } = useAddToReadListDialog()
 
   function addToReadList(callback: () => void) {
     showAddToReadListDialog([toValue(book)], callback)
@@ -241,8 +231,7 @@ export function useBookActions(
   //endregion
 
   //region Update Book metadata
-  const { prepareDialog: showEditBookMetadataDialog, activator: editMetadataActivator } =
-    useEditDialog()
+  const { prepareDialog: showEditBookMetadataDialog } = useEditDialog()
 
   function updateBookMetadata(callback: () => void) {
     void showEditBookMetadataDialog([toValue(book)], callback)
@@ -290,6 +279,7 @@ export function useBookActions(
 
   function deleteBook() {
     dialogConfirm.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Book delete dialog: title',
         defaultMessage: 'Delete book files',

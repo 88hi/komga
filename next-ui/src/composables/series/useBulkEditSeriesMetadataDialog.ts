@@ -36,6 +36,7 @@ export function useBulkEditSeriesMetadataDialog() {
     }
 
     dialogConfirmEdit.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Edit bulk series metadata dialog title',
         defaultMessage: 'Edit series metadata',

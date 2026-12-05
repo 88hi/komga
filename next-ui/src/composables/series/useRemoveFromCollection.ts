@@ -4,8 +4,8 @@ import { useIntl } from 'vue-intl'
 import { useDisplay } from 'vuetify/framework'
 import { useMessagesStore } from '@/stores/messages'
 import { commonMessages } from '@/utils/i18n/common-messages'
-import { useQuery } from '@pinia/colada'
-import { collectionDetailQuery, useUpdateCollection } from '@/colada/collections'
+import { komgaGetCollectionById, type CollectionDto } from '@/generated/openapi'
+import { useUpdateCollection } from '@/colada/collections'
 import { pick } from '@/functions/object'
 
 export function useRemoveFromCollection() {
@@ -14,13 +14,6 @@ export function useRemoveFromCollection() {
   const display = useDisplay()
   const messagesStore = useMessagesStore()
 
-  // get the collection so we can get the list of series
-  const fetchCollectionId = ref('none')
-  const { data: collection, refresh } = useQuery(() => ({
-    ...collectionDetailQuery({ collectionId: fetchCollectionId.value }),
-    enabled: fetchCollectionId.value !== 'none',
-  }))
-
   const { mutateAsync: mutateUpdate } = useUpdateCollection()
 
   const prepareDialog = async (
@@ -28,17 +21,17 @@ export function useRemoveFromCollection() {
     collectionId: string,
     callback: () => void = () => {},
   ) => {
-    // trigger fetching
-    fetchCollectionId.value = collectionId
-    await refresh()
+    let loadedCollection: CollectionDto | undefined
 
+    dialogConfirm.value.activator = undefined
     dialogConfirm.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Remove from collection dialog: title',
         defaultMessage: 'Remove from collection',
         id: 'tc55Tn',
       }),
-      subtitle: collection.value?.name,
+      subtitle: '',
       maxWidth: 600,
       mode: 'checkbox',
       color: 'primary',
@@ -71,14 +64,29 @@ other {# series}
       ),
       props: {},
     }
-    dialogConfirm.value.callback = (result: DialogResult) => {
-      if (result === 'confirm' && collection.value) {
-        const updateDto = pick(collection.value, 'seriesIds')
-        updateDto.seriesIds = updateDto.seriesIds.filter((it) => !seriesIds.includes(it))
 
-        if (updateDto.seriesIds.length > 0) {
-          mutateUpdate({ collectionId: collectionId, data: updateDto })
-            .then(() => {
+    const loadPromise = komgaGetCollectionById({ path: { id: collectionId } })
+      .then((col) => {
+        loadedCollection = col
+        if (col?.name) {
+          dialogConfirm.value.dialogProps.subtitle = col.name
+        }
+        return col
+      })
+      .catch(() => undefined)
+
+    dialogConfirm.value.callback = (result: DialogResult) => {
+      if (result === 'confirm') {
+        void (async () => {
+          try {
+            const col = loadedCollection ?? (await loadPromise)
+            if (!col) return
+
+            const updateDto = pick(col, 'seriesIds')
+            updateDto.seriesIds = updateDto.seriesIds.filter((it) => !seriesIds.includes(it))
+
+            if (updateDto.seriesIds.length > 0) {
+              await mutateUpdate({ collectionId: collectionId, data: updateDto })
               messagesStore.messages.push({
                 message: intl.formatMessage(
                   {
@@ -90,28 +98,31 @@ other {# series}
                     id: 'FX2bI8',
                   },
                   {
-                    collection: collection.value!.name,
+                    collection: col.name,
                     count: seriesIds.length,
                   },
                 ),
               })
-            })
-            .catch((error) => {
-              messagesStore.messages.push(error?.cause?.message ?? commonMessages.networkError)
-            })
-        } else {
-          messagesStore.messages.push(
-            intl.formatMessage({
-              description: 'Snackbar notification shown upon failed collection update',
-              defaultMessage: 'Collection must contain at least one series',
-              id: '90k6a7',
-            }),
-          )
-        }
+            } else {
+              messagesStore.messages.push(
+                intl.formatMessage({
+                  description: 'Snackbar notification shown upon failed collection update',
+                  defaultMessage: 'Collection must contain at least one series',
+                  id: '90k6a7',
+                }),
+              )
+            }
+          } catch (error) {
+            const err = error as { cause?: { message?: string } }
+            messagesStore.messages.push(err?.cause?.message ?? commonMessages.networkError)
+          }
+        })()
       }
 
       callback()
     }
+
+    await loadPromise
   }
 
   const activatorRef = computed({

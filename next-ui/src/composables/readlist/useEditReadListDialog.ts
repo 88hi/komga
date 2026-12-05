@@ -28,6 +28,7 @@ export function useEditReadListDialog() {
 
   const prepareDialog = (readList: ReadListDto, callback: () => void = () => {}) => {
     dialogConfirmEdit.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Edit readlist dialog title',
         defaultMessage: 'Edit read list',

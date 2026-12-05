@@ -1,1 +1,0 @@
-import{At as e,C as t,W as n,b as r,qt as i,yt as a}from"./runtime-core.esm-bundler-CN8kv2pe.js";import{mn as o}from"./openapi-CLfNw0Qz.js";import{J as s}from"./cache-B4k-46Ly.js";var c=r({__name:`Details`,props:{seriesId:{}},setup(r){let c=o(()=>({...s({seriesId:r.seriesId||`none`}),enabled:!!r.seriesId})),l=a(c);return(r,a)=>n(r.$slots,`default`,i(t(e(l))))}});export{c as t};

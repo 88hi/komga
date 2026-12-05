@@ -1,0 +1,1 @@
+import{t as e}from"./EmptyStateConstruction-BJZpsFf2.js";import{B as t,b as n,d as r}from"./runtime-core.esm-bundler-soCHvtxV.js";var i=n({__name:`ui`,setup(n){return(n,i)=>{let a=e;return t(),r(a)}}});export{i as default};

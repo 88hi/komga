@@ -4,7 +4,6 @@
     v-bind="confirmEdit.dialogProps"
     v-model:record="confirmEdit.record"
     :loading="loading"
-    :activator="confirmEdit.activator"
     @cancel="confirmEdit.callback('cancel', hideDialog, setLoading)"
     @update:record="confirmEdit.callback('confirm', hideDialog, setLoading)"
     @submit-failed="submitFailed = true"

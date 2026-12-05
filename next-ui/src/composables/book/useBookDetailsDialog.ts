@@ -12,6 +12,7 @@ export function useBookDetailsDialog() {
 
   const prepareDialog = (book: BookDetails, callback: () => void = () => {}) => {
     dialogSimple.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Book details dialog title',
         defaultMessage: 'Book details',

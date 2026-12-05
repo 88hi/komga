@@ -1,0 +1,1 @@
+import{B as e,G as t,b as n,d as r,ot as i,v as a}from"./runtime-core.esm-bundler-soCHvtxV.js";import{t as o}from"./VMain-D5Ntb33Q.js";var s=n({__name:`single`,setup(n){return(n,s)=>{let c=t(`RouterView`);return e(),r(o,null,{default:i(()=>[a(c)]),_:1})}}});export{s as default};

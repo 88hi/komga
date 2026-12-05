@@ -1,0 +1,1 @@
+import{t as e}from"./EmptyStateConstruction-BJZpsFf2.js";import{B as t,b as n,d as r}from"./runtime-core.esm-bundler-soCHvtxV.js";import{t as i}from"./route-block-ChiJXsfH.js";var a=n({__name:`duplicate-files`,setup(n){return(n,i)=>{let a=e;return t(),r(a)}}});typeof i==`function`&&i(a);var o=a;export{o as default};

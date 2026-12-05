@@ -17,6 +17,7 @@ export function useCompareBookDialog() {
     callback: () => void = () => {},
   ) => {
     dialogSimple.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Compare books dialog title',
         defaultMessage: 'Compare books',

@@ -567,6 +567,7 @@ const { simple: dialogSimple } = storeToRefs(useDialogsStore())
 
 function showDialogExtra() {
   dialogSimple.value.dialogProps = {
+    shown: true,
     fullscreen: display.xs.value,
     scrollable: true,
     maxWidth: 900,

@@ -28,6 +28,7 @@ export function useEditCollectionDialog() {
 
   const prepareDialog = (collection: CollectionDto, callback: () => void = () => {}) => {
     dialogConfirmEdit.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Edit collection dialog title',
         defaultMessage: 'Edit collection',
