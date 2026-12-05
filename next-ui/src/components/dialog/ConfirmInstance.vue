@@ -1,6 +1,6 @@
 <template>
   <DialogConfirm
-    v-model="showDialog"
+    v-model:dialog="showDialog"
     :loading="loading"
     v-bind="confirm.dialogProps"
     :activator="confirm.activator"

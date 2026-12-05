@@ -1,6 +1,6 @@
 <template>
   <DialogConfirmEdit
-    v-model="showDialog"
+    v-model:dialog="showDialog"
     v-bind="confirmEdit.dialogProps"
     v-model:record="confirmEdit.record"
     :loading="loading"

@@ -1,6 +1,6 @@
 <template>
   <DialogSimple
-    v-model="showDialog"
+    v-model:dialog="showDialog"
     v-bind="simple.dialogProps"
     :loading="loading"
     :activator="simple.activator"
