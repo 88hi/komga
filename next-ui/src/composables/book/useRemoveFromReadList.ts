@@ -4,9 +4,8 @@ import { useIntl } from 'vue-intl'
 import { useDisplay } from 'vuetify/framework'
 import { useMessagesStore } from '@/stores/messages'
 import { commonMessages } from '@/utils/i18n/common-messages'
-import type { BookDto } from '@/generated/openapi'
-import { useQuery } from '@pinia/colada'
-import { readListDetailQuery, useUpdateReadList } from '@/colada/readlists'
+import { komgaGetReadListById, type BookDto, type ReadListDto } from '@/generated/openapi'
+import { useUpdateReadList } from '@/colada/readlists'
 import { pick } from '@/functions/object'
 
 export function useRemoveFromReadList() {
@@ -15,13 +14,6 @@ export function useRemoveFromReadList() {
   const display = useDisplay()
   const messagesStore = useMessagesStore()
 
-  // get the read list so we can get the list of books
-  const fetchReadListId = ref('none')
-  const { data: readList, refresh } = useQuery(() => ({
-    ...readListDetailQuery({ readListId: fetchReadListId.value }),
-    enabled: fetchReadListId.value !== 'none',
-  }))
-
   const { mutateAsync: mutateUpdate } = useUpdateReadList()
 
   const prepareDialog = async (
@@ -29,19 +21,17 @@ export function useRemoveFromReadList() {
     readListId: string,
     callback: () => void = () => {},
   ) => {
-    // trigger fetching
-    fetchReadListId.value = readListId
-    await refresh()
-
     const idsToRemove = entities.map((it) => it.id)
+    let loadedReadList: ReadListDto | undefined
 
     dialogConfirm.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Remove from read list dialog: title',
         defaultMessage: 'Remove from read list',
         id: '69jd/r',
       }),
-      subtitle: readList.value?.name,
+      subtitle: '',
       maxWidth: 600,
       mode: 'checkbox',
       color: 'primary',
@@ -74,47 +64,55 @@ other {# books}
       ),
       props: {},
     }
-    dialogConfirm.value.callback = (result: DialogResult) => {
-      if (result === 'confirm' && readList.value) {
-        const updateDto = pick(readList.value, 'bookIds')
-        updateDto.bookIds = updateDto.bookIds.filter((it) => !idsToRemove.includes(it))
 
-        if (updateDto.bookIds.length > 0) {
-          mutateUpdate({ readListId: readListId, data: updateDto })
-            .then(() => {
-              messagesStore.messages.push({
-                message: intl.formatMessage(
-                  {
-                    description: 'Snackbar notification shown upon successful readlist update',
-                    defaultMessage: `{count, plural,
+    const loadPromise = komgaGetReadListById({ path: { id: readListId } })
+      .then((rl) => {
+        loadedReadList = rl
+        if (rl?.name) {
+          dialogConfirm.value.dialogProps.subtitle = rl.name
+        }
+        return rl
+      })
+      .catch(() => undefined)
+
+    dialogConfirm.value.callback = (result: DialogResult) => {
+      if (result === 'confirm') {
+        void (async () => {
+          try {
+            const rl = loadedReadList ?? (await loadPromise)
+            if (!rl) return
+
+            const updateDto = pick(rl, 'bookIds')
+            updateDto.bookIds = updateDto.bookIds.filter((it) => !idsToRemove.includes(it))
+
+            await mutateUpdate({ readListId, data: updateDto })
+            messagesStore.messages.push({
+              message: intl.formatMessage(
+                {
+                  description: 'Snackbar notification shown upon successful readlist update',
+                  defaultMessage: `{count, plural,
 one {# book}
 other {# books}
 } removed from read list: {readlist}`,
-                    id: 'tFx9of',
-                  },
-                  {
-                    readlist: readList.value!.name,
-                    count: entities.length,
-                  },
-                ),
-              })
+                  id: 'tFx9of',
+                },
+                {
+                  readlist: rl.name,
+                  count: entities.length,
+                },
+              ),
             })
-            .catch((error) => {
-              messagesStore.messages.push(error?.cause?.message ?? commonMessages.networkError)
-            })
-        } else {
-          messagesStore.messages.push(
-            intl.formatMessage({
-              description: 'Snackbar notification shown upon failed readlist update',
-              defaultMessage: 'Read list must contain at least one book',
-              id: 'RCUCFa',
-            }),
-          )
-        }
+          } catch (error) {
+            const err = error as { cause?: { message?: string } }
+            messagesStore.messages.push(err?.cause?.message ?? commonMessages.networkError)
+          }
+        })()
       }
 
       callback()
     }
+
+    await loadPromise
   }
 
   const activatorRef = computed({

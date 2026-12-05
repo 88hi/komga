@@ -42,26 +42,8 @@
       v-if="model.bookIds.length === 0"
       icon="i-mdi:tray-alert"
       color="warning"
-      :title="
-        $formatMessage({
-          description: 'Organize read list: empty state title - empty list',
-          defaultMessage: 'List cannot be empty',
-          id: '/4RRHN',
-        })
-      "
-      :text="
-        $formatMessage({
-          description: 'Organize read list: empty state text - empty list',
-          defaultMessage: 'Discard the changes or undo your last deletion',
-          id: 'aeEb6w',
-        })
-      "
-    />
-
-    <!--  Hidden input that will trigger the form validation in ConfirmEdit  -->
-    <v-input
-      :rules="[() => model.bookIds.length > 0]"
-      class="=d-none"
+      title="阅读列表当前为空"
+      text="保存后将清空该阅读列表中的书籍，或点击撤销恢复"
     />
   </div>
 </template>

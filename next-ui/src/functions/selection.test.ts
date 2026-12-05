@@ -37,7 +37,6 @@ describe('selection actions', () => {
     const expected: ActionName[] = [
       ActionName.MarkRead,
       ActionName.MarkUnread,
-      ActionName.AddToReadList,
       ActionName.RefreshMetadata,
       ActionName.Analyze,
       ActionName.EditEntity,

@@ -18,7 +18,6 @@ import { type Action, actionDetails, ActionName } from '@/types/action/action'
 import { useBooks } from '@/composables/book/useBooks'
 import { useSeries } from '@/composables/series/useSeries'
 import type { SeriesDto } from '@/generated/openapi'
-import { useAddToReadListDialog } from '@/composables/book/useAddToReadListDialog'
 import { useAddToCollectionDialog } from '@/composables/series/useAddToCollectionDialog'
 import { useRemoveFromCollection } from '@/composables/series/useRemoveFromCollection'
 import { BrowsingContextKey, popBrowsingContext } from '@/functions/browsing-context'
@@ -66,19 +65,6 @@ export function useSeriesActions(
               (removeFromCollectionActivator.value = event.currentTarget as Element),
             onClick: () => {
               removeFromCollection(() => callback(ActionName.RemoveFromCollection))
-            },
-          },
-        ]
-      : []),
-    ...(isAdmin.value
-      ? [
-          {
-            title: intl.formatMessage(actionDetails[ActionName.AddToReadList].message),
-            action: ActionName.AddToReadList,
-            onMouseenter: (event: Event) =>
-              (addToReadListActivator.value = event.currentTarget as Element),
-            onClick: () => {
-              addToReadList(() => callback(ActionName.AddToReadList))
             },
           },
         ]
@@ -222,15 +208,6 @@ export function useSeriesActions(
   function removeFromCollection(callback: () => void) {
     if (contextCollectionId.value)
       void showRemoveFromCollectionDialog([toValue(series).id], contextCollectionId.value, callback)
-  }
-  //endregion
-
-  //region Add to read list
-  const { prepareDialog: showAddToReadListDialog, activator: addToReadListActivator } =
-    useAddToReadListDialog()
-
-  function addToReadList(callback: () => void) {
-    showAddToReadListDialog([toValue(series)], callback)
   }
   //endregion
 

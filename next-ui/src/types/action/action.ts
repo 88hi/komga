@@ -67,7 +67,6 @@ export const selectionActions: Record<EntityKind, ActionName[]> = {
   series: [
     ActionName.MarkRead,
     ActionName.MarkUnread,
-    ActionName.AddToReadList,
     ActionName.AddToCollection,
     ActionName.RemoveFromCollection,
     ActionName.RefreshMetadata,

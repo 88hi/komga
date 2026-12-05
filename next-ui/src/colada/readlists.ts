@@ -135,20 +135,18 @@ export const bookNextInReadList = defineQueryOptions(
 )
 
 export const useCreateReadList = defineMutation(() => {
-  const appStore = useAppStore()
   return useMutation({
     mutation: (readList: ReadListCreationDto) =>
       komgaCreateReadList({
         body: readList,
       }),
     onSuccess: () => {
-      if (appStore.sseUnavailable) clearAllReadLists()
+      clearAllReadLists()
     },
   })
 })
 
 export const useUpdateReadList = defineMutation(() => {
-  const appStore = useAppStore()
   return useMutation({
     mutation: ({ readListId, data }: { readListId: string; data: ReadListUpdateDto }) =>
       komgaUpdateReadListById({
@@ -158,13 +156,12 @@ export const useUpdateReadList = defineMutation(() => {
         body: data,
       }),
     onSuccess: (_data, { readListId }) => {
-      if (appStore.sseUnavailable) clearReadList(readListId)
+      clearReadList(readListId)
     },
   })
 })
 
 export const useDeleteReadList = defineMutation(() => {
-  const appStore = useAppStore()
   return useMutation({
     mutation: (readListId: string) =>
       komgaDeleteReadListById({
@@ -173,7 +170,7 @@ export const useDeleteReadList = defineMutation(() => {
         },
       }),
     onSuccess: (_data, readListId) => {
-      if (appStore.sseUnavailable) clearReadList(readListId)
+      clearReadList(readListId)
     },
   })
 })
