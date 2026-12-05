@@ -3,7 +3,6 @@
     v-model:dialog="showDialog"
     v-bind="simple.dialogProps"
     :loading="loading"
-    :activator="simple.activator"
     @cancel="simple.callback('cancel', hideDialog, setLoading)"
   >
     <template #text>

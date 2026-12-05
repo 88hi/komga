@@ -99,6 +99,7 @@ export function useLibrariesActions(callback: (action: LibrariesAction) => void 
 
   function emptyTrashAll() {
     dialogConfirm.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage(commonMessages.dialogEmptyTrashTitle),
       maxWidth: 600,
       mode: 'click',

@@ -65,6 +65,7 @@ function showDialog(action: DialogAction, apiKey?: ApiKeyDto) {
   switch (action) {
     case 'delete':
       dialogConfirm.value.dialogProps = {
+        shown: true,
         title: intl.formatMessage({
           description: 'Delete API Key dialog title',
           defaultMessage: 'Delete API Key',
@@ -90,6 +91,7 @@ function showDialog(action: DialogAction, apiKey?: ApiKeyDto) {
       break
     case 'forceSync':
       dialogConfirm.value.dialogProps = {
+        shown: true,
         title: intl.formatMessage({
           description: 'Force Sync API Key dialog title',
           defaultMessage: 'Force Kobo sync',

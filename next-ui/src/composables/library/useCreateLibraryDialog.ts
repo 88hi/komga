@@ -19,6 +19,7 @@ export function useCreateLibraryDialog() {
 
   const prepareDialog = () => {
     dialogConfirmEdit.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Create library dialog title',
         defaultMessage: 'Create library',

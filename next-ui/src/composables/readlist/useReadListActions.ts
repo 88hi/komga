@@ -44,7 +44,6 @@ export function useReadListActions(
             title: intl.formatMessage(actionDetails[ActionName.EditReadList].message),
             icon: actionDetails[ActionName.EditReadList].icon,
             action: ActionName.EditReadList,
-            onMouseenter: (event: Event) => (editActivator.value = event.currentTarget as Element),
             onClick: () => {
               edit(() => callback(ActionName.EditReadList))
             },
@@ -57,8 +56,6 @@ export function useReadListActions(
             title: intl.formatMessage(actionDetails[ActionName.EditReadListElements].message),
             icon: actionDetails[ActionName.EditReadListElements].icon,
             action: ActionName.EditReadListElements,
-            onMouseenter: (event: Event) =>
-              (editElementsActivator.value = event.currentTarget as Element),
             onClick: () => {
               editElements(() => callback(ActionName.EditReadListElements))
             },
@@ -99,7 +96,7 @@ export function useReadListActions(
   ])
 
   //region Edit read list
-  const { prepareDialog: showEditDialog, activator: editActivator } = useEditReadListDialog()
+  const { prepareDialog: showEditDialog } = useEditReadListDialog()
 
   function edit(callback: () => void) {
     showEditDialog(toValue(readList), callback)
@@ -107,8 +104,7 @@ export function useReadListActions(
   //endregion
 
   //region Edit read list elements
-  const { prepareDialog: showEditElementsDialog, activator: editElementsActivator } =
-    useEditReadListElementsDialog()
+  const { prepareDialog: showEditElementsDialog } = useEditReadListElementsDialog()
 
   function editElements(callback: () => void) {
     showEditElementsDialog(toValue(readList), callback)

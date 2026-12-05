@@ -1,1 +1,0 @@
-import{_ as e,b as t}from"./VBtn-B9IicsV-.js";import{i as n}from"./VChip-CLQNchbp.js";import{r}from"./defineComponent-C5OM42nB.js";var i=r()({name:`VSlideGroupItem`,props:e(),emits:{"group:selected":e=>!0},setup(e,{slots:r}){let i=t(e,n);return()=>r.default?.({isSelected:i.isSelected.value,select:i.select,toggle:i.toggle,selectedClass:i.selectedClass.value})}});export{i as t};

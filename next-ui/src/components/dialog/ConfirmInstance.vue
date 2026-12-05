@@ -3,7 +3,6 @@
     v-model:dialog="showDialog"
     :loading="loading"
     v-bind="confirm.dialogProps"
-    :activator="confirm.activator"
     @cancel="confirm.callback('cancel', hideDialog, setLoading)"
     @confirm="confirm.callback('confirm', hideDialog, setLoading)"
   >

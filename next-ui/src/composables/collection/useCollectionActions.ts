@@ -29,7 +29,6 @@ export function useCollectionActions(
             title: intl.formatMessage(actionDetails[ActionName.EditCollection].message),
             icon: actionDetails[ActionName.EditCollection].icon,
             action: ActionName.EditCollection,
-            onMouseenter: (event: Event) => (editActivator.value = event.currentTarget as Element),
             onClick: () => {
               edit(() => callback(ActionName.EditCollection))
             },
@@ -42,8 +41,6 @@ export function useCollectionActions(
             title: intl.formatMessage(actionDetails[ActionName.EditCollectionElements].message),
             icon: actionDetails[ActionName.EditCollectionElements].icon,
             action: ActionName.EditCollectionElements,
-            onMouseenter: (event: Event) =>
-              (editElementsActivator.value = event.currentTarget as Element),
             onClick: () => {
               editElements(() => callback(ActionName.EditCollectionElements))
             },
@@ -55,8 +52,6 @@ export function useCollectionActions(
           {
             title: intl.formatMessage(actionDetails[ActionName.Delete].message),
             action: ActionName.Delete,
-            onMouseenter: (event: Event) =>
-              (dialogConfirm.value.activator = event.currentTarget as Element),
             onClick: () => {
               deleteCollection()
             },
@@ -66,8 +61,7 @@ export function useCollectionActions(
   ])
 
   //region Edit collection
-  const { prepareDialog: showEditCollectionDialog, activator: editActivator } =
-    useEditCollectionDialog()
+  const { prepareDialog: showEditCollectionDialog } = useEditCollectionDialog()
 
   function edit(callback: () => void) {
     showEditCollectionDialog(toValue(collection), callback)
@@ -75,8 +69,7 @@ export function useCollectionActions(
   //endregion
 
   //region Edit collection elements
-  const { prepareDialog: showEditElementsDialog, activator: editElementsActivator } =
-    useEditCollectionElementsDialog()
+  const { prepareDialog: showEditElementsDialog } = useEditCollectionElementsDialog()
 
   function editElements(callback: () => void) {
     showEditElementsDialog(toValue(collection), callback)
@@ -88,6 +81,7 @@ export function useCollectionActions(
 
   function deleteCollection() {
     dialogConfirm.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Collection delete dialog: title',
         defaultMessage: 'Delete collection',

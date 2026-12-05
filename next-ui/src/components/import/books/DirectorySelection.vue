@@ -81,6 +81,7 @@ const emit = defineEmits<{
 
 function browse() {
   dialogConfirmEdit.value.dialogProps = {
+    shown: true,
     title: intl.formatMessage({
       description: 'Import books: directory selection dialog title',
       defaultMessage: 'Import from directory',

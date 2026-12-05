@@ -1,0 +1,1 @@
+import{r as e}from"./VAvatar-D4FLov7u.js";var t=e(`v-spacer`,`div`,`VSpacer`);export{t};

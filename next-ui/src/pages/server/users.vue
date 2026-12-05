@@ -72,6 +72,7 @@ function showDialog(action: DialogAction, user?: UserDto) {
   switch (action) {
     case 'add':
       dialogConfirmEdit.value.dialogProps = {
+        shown: true,
         title: intl.formatMessage({
           description: 'Add user dialog title',
           defaultMessage: 'Add User',
@@ -106,6 +107,7 @@ function showDialog(action: DialogAction, user?: UserDto) {
       break
     case 'edit':
       dialogConfirmEdit.value.dialogProps = {
+        shown: true,
         title: intl.formatMessage({
           description: 'Edit user dialog title',
           defaultMessage: 'Edit User',
@@ -142,6 +144,7 @@ function showDialog(action: DialogAction, user?: UserDto) {
       break
     case 'delete':
       dialogConfirm.value.dialogProps = {
+        shown: true,
         title: intl.formatMessage({
           description: 'Delete user dialog title',
           defaultMessage: 'Delete User',
@@ -167,6 +170,7 @@ function showDialog(action: DialogAction, user?: UserDto) {
       break
     case 'password':
       dialogConfirmEdit.value.dialogProps = {
+        shown: true,
         title: intl.formatMessage(commonMessages.changePasswordDialogTitle),
         subtitle: user?.email,
         maxWidth: 400,

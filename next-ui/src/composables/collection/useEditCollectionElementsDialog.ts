@@ -19,6 +19,7 @@ export function useEditCollectionElementsDialog() {
 
   const prepareDialog = (collection: CollectionDto, callback: () => void = () => {}) => {
     dialogConfirmEdit.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Edit readlist elements dialog title',
         defaultMessage: 'Organize read list',

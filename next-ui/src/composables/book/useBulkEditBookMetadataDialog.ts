@@ -40,6 +40,7 @@ export function useBulkEditBookMetadataDialog() {
     }
 
     dialogConfirmEdit.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Edit bulk book metadata dialog title',
         defaultMessage: 'Edit books metadata',

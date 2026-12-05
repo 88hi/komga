@@ -130,6 +130,7 @@ export function useLibraryActions(
 
   function updateLibrary() {
     dialogConfirmEdit.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Update library dialog title',
         defaultMessage: 'Update library',
@@ -214,6 +215,7 @@ export function useLibraryActions(
 
   function refreshMetadata() {
     dialogConfirm.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Library refresh metadata dialog: title',
         defaultMessage: 'Refresh all metadata',
@@ -259,6 +261,7 @@ export function useLibraryActions(
 
   function emptyTrash() {
     dialogConfirm.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage(commonMessages.dialogEmptyTrashTitle),
       subtitle: toValue(library).name,
       maxWidth: 600,
@@ -286,6 +289,7 @@ export function useLibraryActions(
 
   function analyzeLibrary() {
     dialogConfirm.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Library analyze dialog: title',
         defaultMessage: 'Analyze library',
@@ -336,6 +340,7 @@ export function useLibraryActions(
 
   function scanDeep() {
     dialogConfirm.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Library deep scan dialog: title',
         defaultMessage: 'Deep scan',
@@ -381,6 +386,7 @@ export function useLibraryActions(
 
   function deleteLibrary() {
     dialogConfirm.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Library delete dialog: title',
         defaultMessage: 'Delete library',

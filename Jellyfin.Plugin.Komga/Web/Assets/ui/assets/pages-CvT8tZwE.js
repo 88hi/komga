@@ -1,0 +1,1 @@
+import{B as e,p as t}from"./runtime-core.esm-bundler-soCHvtxV.js";import{t as n}from"./_plugin-vue_export-helper-BDNMzG2s.js";var r={};function i(n,r){return e(),t(`div`)}var a=n(r,[[`render`,i]]);export{a as default};

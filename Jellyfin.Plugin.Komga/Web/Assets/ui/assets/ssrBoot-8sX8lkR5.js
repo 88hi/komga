@@ -1,0 +1,1 @@
+import{Ct as e,I as t,Tt as n,yt as r}from"./runtime-core.esm-bundler-soCHvtxV.js";function i(){let i=e(!1);return t(()=>{window.requestAnimationFrame(()=>{i.value=!0})}),{ssrBootStyles:n(()=>i.value?void 0:{transition:`none !important`}),isBooted:r(i)}}export{i as t};

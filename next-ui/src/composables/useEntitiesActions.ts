@@ -68,39 +68,30 @@ export function useEntitiesActions(
   const actionsSpecifics: Partial<Record<ActionName, ActionSpecific>> = {
     [ActionName.AddToCollection]: {
       shouldShow: () => true,
-      onMouseenter: (event: Event) =>
-        (addToCollectionActivator.value = event.currentTarget as Element),
       onClick: () => {
         addToCollection(() => callback(ActionName.AddToCollection))
       },
     },
     [ActionName.RemoveFromCollection]: {
       shouldShow: () => !!contextCollectionId.value,
-      onMouseenter: (event: Event) =>
-        (removeFromCollectionActivator.value = event.currentTarget as Element),
       onClick: () => {
         removeFromCollection(() => callback(ActionName.RemoveFromCollection))
       },
     },
     [ActionName.AddToReadList]: {
       shouldShow: () => true,
-      onMouseenter: (event: Event) =>
-        (addToReadListActivator.value = event.currentTarget as Element),
       onClick: () => {
         addToReadList(() => callback(ActionName.AddToReadList))
       },
     },
     [ActionName.RemoveFromReadList]: {
       shouldShow: () => !!contextReadListId.value,
-      onMouseenter: (event: Event) =>
-        (removeFromReadListActivator.value = event.currentTarget as Element),
       onClick: () => {
         removeFromReadList(() => callback(ActionName.RemoveFromReadList))
       },
     },
     [ActionName.EditEntity]: {
       shouldShow: () => true,
-      onMouseenter: (event: Event) => (editEntityActivator.value = event.currentTarget as Element),
       onClick: () => {
         editEntities(() => callback(ActionName.EditEntity))
       },
@@ -108,8 +99,6 @@ export function useEntitiesActions(
     },
     [ActionName.EditBooksBulk]: {
       shouldShow: () => true,
-      onMouseenter: (event: Event) =>
-        (bulkEditBookActivator.value = event.currentTarget as Element),
       onClick: () => {
         bulkEditBooks(() => callback(ActionName.EditBooksBulk))
       },
@@ -117,8 +106,6 @@ export function useEntitiesActions(
     },
     [ActionName.EditSeriesBulk]: {
       shouldShow: () => true,
-      onMouseenter: (event: Event) =>
-        (bulkEditSeriesActivator.value = event.currentTarget as Element),
       onClick: () => {
         bulkEditSeries(() => callback(ActionName.EditSeriesBulk))
       },
@@ -142,8 +129,6 @@ export function useEntitiesActions(
     },
     [ActionName.Delete]: {
       shouldShow: () => true,
-      onMouseenter: (event: Event) =>
-        (dialogConfirm.value.activator = event.currentTarget as Element),
       onClick: () => {
         deleteAll()
       },
@@ -209,8 +194,7 @@ export function useEntitiesActions(
   //endregion
 
   //region Add to collection
-  const { prepareDialog: showAddToCollectionDialog, activator: addToCollectionActivator } =
-    useAddToCollectionDialog()
+  const { prepareDialog: showAddToCollectionDialog } = useAddToCollectionDialog()
 
   function addToCollection(callback: () => void) {
     const items = toValue(entities)
@@ -232,10 +216,7 @@ export function useEntitiesActions(
   //endregion
 
   //region Remove from collection
-  const {
-    prepareDialog: showRemoveFromCollectionDialog,
-    activator: removeFromCollectionActivator,
-  } = useRemoveFromCollection()
+  const { prepareDialog: showRemoveFromCollectionDialog } = useRemoveFromCollection()
 
   function removeFromCollection(callback: () => void) {
     if (contextCollectionId.value)
@@ -252,8 +233,7 @@ export function useEntitiesActions(
   //endregion
 
   //region Add to read list
-  const { prepareDialog: showAddToReadListDialog, activator: addToReadListActivator } =
-    useAddToReadListDialog()
+  const { prepareDialog: showAddToReadListDialog } = useAddToReadListDialog()
 
   function addToReadList(callback: () => void) {
     showAddToReadListDialog(
@@ -264,8 +244,7 @@ export function useEntitiesActions(
   //endregion
 
   //region Remove from read list
-  const { prepareDialog: showRemoveFromReadListDialog, activator: removeFromReadListActivator } =
-    useRemoveFromReadList()
+  const { prepareDialog: showRemoveFromReadListDialog } = useRemoveFromReadList()
 
   function removeFromReadList(callback: () => void) {
     if (contextReadListId.value)
@@ -278,7 +257,7 @@ export function useEntitiesActions(
   //endregion
 
   //region Edit entities
-  const { prepareDialog: showEditDialog, activator: editEntityActivator } = useEditDialog()
+  const { prepareDialog: showEditDialog } = useEditDialog()
 
   function editEntities(callback: () => void) {
     void showEditDialog(
@@ -289,8 +268,7 @@ export function useEntitiesActions(
   //endregion
 
   //region Edit series in bulk
-  const { prepareDialog: showBulkEditSeriesDialog, activator: bulkEditSeriesActivator } =
-    useBulkEditSeriesMetadataDialog()
+  const { prepareDialog: showBulkEditSeriesDialog } = useBulkEditSeriesMetadataDialog()
 
   function bulkEditSeries(callback: () => void) {
     showBulkEditSeriesDialog(
@@ -301,8 +279,7 @@ export function useEntitiesActions(
   //endregion
 
   //region Edit books in bulk
-  const { prepareDialog: showBulkEditBookDialog, activator: bulkEditBookActivator } =
-    useBulkEditBookMetadataDialog()
+  const { prepareDialog: showBulkEditBookDialog } = useBulkEditBookMetadataDialog()
 
   function bulkEditBooks(callback: () => void) {
     void showBulkEditBookDialog(
@@ -315,6 +292,7 @@ export function useEntitiesActions(
   //region Delete
   function deleteAll() {
     dialogConfirm.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage({
         description: 'Multiple entities deletion dialog: title',
         defaultMessage: 'Delete',

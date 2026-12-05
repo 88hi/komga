@@ -87,6 +87,7 @@ export function useEditDialog() {
     const kindIsBook = (isSeries(entity) && entity.oneshot) || isBook(entity)
 
     dialogConfirmEdit.value.dialogProps = {
+      shown: true,
       title: intl.formatMessage(
         kindIsBook
           ? {

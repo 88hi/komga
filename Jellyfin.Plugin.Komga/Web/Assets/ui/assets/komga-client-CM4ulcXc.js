@@ -1,1 +1,0 @@
-export{n as setupOpenapiClient}from"./komga-client-DHHJbJHv.js";

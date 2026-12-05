@@ -288,6 +288,7 @@ function updateOptions({
 
 function showDialogImage(hash: string) {
   dialogSimple.value.dialogProps = {
+    shown: true,
     fullscreen: display.xs.value,
     scrollable: true,
   }
@@ -308,6 +309,7 @@ function showDialogImage(hash: string) {
 
 function showDialogMatches(hash: string) {
   dialogSimple.value.dialogProps = {
+    shown: true,
     fullscreen: display.xs.value,
     scrollable: true,
   }
