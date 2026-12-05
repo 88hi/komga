@@ -5,7 +5,6 @@
     :class="{ 'komga-reader--embedded': embedded }"
     :style="{ backgroundColor: settings.background }"
     tabindex="0"
-    @keydown="onKeyDown"
   >
     <!-- Top Reader Control Bar -->
     <v-slide-y-transition>
@@ -297,7 +296,7 @@
           prepend-icon="i-mdi:chevron-left"
           variant="tonal"
           size="small"
-          @click.stop="openSiblingBook(prevBook.id)"
+          @click.stop="openSiblingBook(prevBook.id, 'last')"
         >
           上一话：{{ prevBook.metadata.title }}
         </v-btn>
@@ -325,7 +324,7 @@
           v-if="prevBook"
           prepend-icon="i-mdi:chevron-left"
           variant="tonal"
-          @click.stop="openSiblingBook(prevBook.id)"
+          @click.stop="openSiblingBook(prevBook.id, 'last')"
         >
           上一话
         </v-btn>
@@ -333,7 +332,7 @@
           v-if="nextBook"
           append-icon="i-mdi:chevron-right"
           color="primary"
-          @click.stop="openSiblingBook(nextBook.id)"
+          @click.stop="openSiblingBook(nextBook.id, 'first')"
         >
           下一话：{{ nextBook.metadata.title }}
         </v-btn>
@@ -398,7 +397,7 @@
             variant="text"
             :disabled="!prevBook"
             :title="prevBook ? `上一话: ${prevBook.metadata.title}` : '没有上一话'"
-            @click="prevBook && openSiblingBook(prevBook.id)"
+            @click="prevBook && openSiblingBook(prevBook.id, 'last')"
           />
           <v-btn
             icon="i-mdi:page-first"
@@ -454,7 +453,7 @@
             variant="text"
             :disabled="!nextBook"
             :title="nextBook ? `下一话: ${nextBook.metadata.title}` : '没有下一话'"
-            @click="nextBook && openSiblingBook(nextBook.id)"
+            @click="nextBook && openSiblingBook(nextBook.id, 'first')"
           />
         </div>
       </div>
@@ -920,8 +919,12 @@
           <v-table density="compact">
             <tbody>
               <tr>
-                <td><code>← / →</code> 或点击左右区域</td>
-                <td>上一页 / 下一页（支持 RTL）</td>
+                <td><code>← / →</code></td>
+                <td>切换上一本 / 下一本书籍（上一本从最后一页衔接）</td>
+              </tr>
+              <tr>
+                <td>点击画面左右区域</td>
+                <td>上一页 / 下一页（分页模式，支持 RTL）</td>
               </tr>
               <tr>
                 <td><code>Space / PageDown / ↓</code></td>
@@ -1383,7 +1386,7 @@ function nextStep() {
   if (next <= pages.value.length) {
     goToPage(next)
   } else if (settings.value.autoNextChapter && nextBook.value) {
-    openSiblingBook(nextBook.value.id)
+    openSiblingBook(nextBook.value.id, 'first')
   }
 }
 
@@ -1392,7 +1395,7 @@ function prevStep() {
   maybeAutoHide()
   if (currentPage.value <= 1) {
     if (settings.value.autoNextChapter && prevBook.value) {
-      openSiblingBook(prevBook.value.id)
+      openSiblingBook(prevBook.value.id, 'last')
     }
     return
   }
@@ -1468,8 +1471,43 @@ function onWebtoonClick(e: MouseEvent) {
   showToolbars.value = !showToolbars.value
 }
 
+let lastWebtoonScrollTop = 0
+let webtoonAutoSwitchReadyAt = 0
+let webtoonAutoSwitching = false
+const pendingStartPosition = ref<'first' | 'last' | null>(null)
+const route = useRoute()
+
+function tryWebtoonAutoNextBook(el: HTMLElement | null) {
+  if (
+    !el ||
+    readerMode.value !== 'webtoon' ||
+    !settings.value.autoNextChapter ||
+    !nextBook.value ||
+    isLoading.value ||
+    webtoonAutoSwitching ||
+    Date.now() < webtoonAutoSwitchReadyAt
+  ) {
+    return
+  }
+
+  const reachedBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 24
+  const nearLastPage = currentPage.value >= Math.max(1, pages.value.length - 1)
+  if (reachedBottom && nearLastPage) {
+    webtoonAutoSwitching = true
+    openSiblingBook(nextBook.value.id, 'first')
+  }
+}
+
 function onWebtoonScroll() {
   maybeAutoHide()
+  const el = webtoonScrollerRef.value
+  if (!el) return
+  const scrollingDown = el.scrollTop > lastWebtoonScrollTop
+  lastWebtoonScrollTop = el.scrollTop
+
+  if (scrollingDown && el.scrollHeight > el.clientHeight + 20) {
+    tryWebtoonAutoNextBook(el)
+  }
 }
 
 let lastWheelTime = 0
@@ -1481,7 +1519,14 @@ function onStageWheel(e: WheelEvent) {
     return
   }
 
-  if (readerMode.value === 'webtoon' || !settings.value.wheelFlip) return
+  if (readerMode.value === 'webtoon') {
+    if (e.deltaY > 15) {
+      tryWebtoonAutoNextBook(webtoonScrollerRef.value)
+    }
+    return
+  }
+
+  if (!settings.value.wheelFlip) return
   if (Math.abs(e.deltaY) < 15) return
 
   const stage = pagedStageRef.value
@@ -1524,21 +1569,28 @@ function onTouchEnd(e: TouchEvent) {
 }
 
 function onKeyDown(e: KeyboardEvent) {
-  if ((e.target as HTMLElement)?.tagName === 'INPUT') return
+  const target = e.target as HTMLElement | null
+  if (
+    target &&
+    (target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable)
+  ) {
+    return
+  }
 
   switch (e.key) {
     case 'ArrowRight':
-      if (readerMode.value !== 'webtoon') {
-        e.preventDefault()
-        if (readerDirection.value === 'rtl') prevStep()
-        else nextStep()
+      e.preventDefault()
+      if (nextBook.value) {
+        openSiblingBook(nextBook.value.id, 'first')
       }
       break
     case 'ArrowLeft':
-      if (readerMode.value !== 'webtoon') {
-        e.preventDefault()
-        if (readerDirection.value === 'rtl') nextStep()
-        else prevStep()
+      e.preventDefault()
+      if (prevBook.value) {
+        openSiblingBook(prevBook.value.id, 'last')
       }
       break
     case ' ':
@@ -1597,19 +1649,25 @@ function onFullscreenChange() {
   isFullscreen.value = Boolean(document.fullscreenElement)
 }
 
-function openSiblingBook(id: string) {
+function openSiblingBook(id: string, position: 'first' | 'last' = 'first') {
+  pendingStartPosition.value = position
   if (props.embedded) {
     emit('changeBook', id)
   } else {
     const target = bookReaderRoute(id, props.incognito, props.readListId)
-    if (props.isPopup && typeof target === 'object' && target !== null) {
-      void router.push({
-        ...target,
-        query: { ...(target.query as Record<string, string>), popup: '1' },
-      })
-    } else {
-      void router.push(target)
+    if (typeof target === 'object' && target !== null) {
+      const extraQuery: Record<string, string> = {}
+      if (props.isPopup) extraQuery.popup = '1'
+      if (route.query.pip === '1') extraQuery.pip = '1'
+      if (Object.keys(extraQuery).length > 0) {
+        void router.push({
+          ...target,
+          query: { ...(target.query as Record<string, string>), ...extraQuery },
+        })
+        return
+      }
     }
+    void router.push(target)
   }
 }
 
@@ -1852,26 +1910,38 @@ async function loadBook(id: string) {
 
     emit('bookLoaded', b)
 
-    const savedPage =
-      props.initialPage && props.initialPage > 0
-        ? props.initialPage
-        : b.readProgress && !b.readProgress.completed
-          ? b.readProgress.page
-          : 1
-    currentPage.value = Math.max(1, Math.min(pages.value.length, savedPage))
-    emit('pageChange', currentPage.value, pages.value.length)
-
-    // Always resolve reading mode with strict priority:
-    // 1. Per-series reader override (highest)
-    // 2. Library default reading mode
-    // 3. Series metadata readingDirection
-    // 4. Global fallback
+    // Always resolve reading mode first so double-page last-page alignment uses the right mode
     const [libRes, seriesRes] = await Promise.all([
       komgaGetLibraryById({ path: { libraryId: b.libraryId } }).catch(() => undefined),
       komgaGetSeriesById({ path: { seriesId: b.seriesId } }).catch(() => undefined),
     ])
     if (seq !== loadSeq) return
     applyResolvedReadingMode(b.seriesId, libRes, seriesRes?.metadata.readingDirection)
+
+    const startPos = pendingStartPosition.value
+    pendingStartPosition.value = null
+
+    let savedPage: number
+    if (startPos === 'last') {
+      savedPage = pages.value.length
+      if (readerMode.value === 'double' && settings.value.doublePageSpreadOffset && savedPage > 1) {
+        if (savedPage % 2 === 1 && !isLandscape(savedPage) && !isLandscape(savedPage - 1)) {
+          savedPage = savedPage - 1
+        }
+      }
+    } else if (startPos === 'first') {
+      savedPage = 1
+    } else {
+      savedPage =
+        props.initialPage && props.initialPage > 0
+          ? props.initialPage
+          : b.readProgress && !b.readProgress.completed
+            ? b.readProgress.page
+            : 1
+    }
+
+    currentPage.value = Math.max(1, Math.min(pages.value.length, savedPage))
+    emit('pageChange', currentPage.value, pages.value.length)
 
     if (props.readListId) {
       void komgaGetBookSiblingPreviousInReadList({
@@ -1905,7 +1975,19 @@ async function loadBook(id: string) {
   } finally {
     if (seq === loadSeq) {
       isLoading.value = false
+      webtoonAutoSwitching = false
+      webtoonAutoSwitchReadyAt = Date.now() + 900
       await nextTick()
+      if (readerMode.value === 'webtoon' && webtoonScrollerRef.value) {
+        const targetEl = webtoonScrollerRef.value.querySelector(
+          `[data-page-number="${currentPage.value}"]`,
+        )
+        targetEl?.scrollIntoView({
+          behavior: 'auto',
+          block: currentPage.value >= pages.value.length ? 'end' : 'start',
+        })
+        lastWebtoonScrollTop = webtoonScrollerRef.value.scrollTop
+      }
       readerRootRef.value?.focus({ preventScroll: true })
     }
   }
@@ -1922,11 +2004,13 @@ watch(
 
 onMounted(() => {
   document.addEventListener('fullscreenchange', onFullscreenChange)
+  window.addEventListener('keydown', onKeyDown)
 })
 
 onUnmounted(() => {
   observer?.disconnect()
   document.removeEventListener('fullscreenchange', onFullscreenChange)
+  window.removeEventListener('keydown', onKeyDown)
   if (props.bookId) clearBook(props.bookId)
 })
 </script>
